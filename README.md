@@ -10,16 +10,16 @@ Works both as a **CLI tool** and as a **library**. 🎥🎶
 
 &nbsp;
 
-## ✨ Features
-- 📥 Download single YouTube videos  
-- 🎵 Download entire playlists in one command  
-- 🔊 Support for both **audio-only (mp3)** and **video (mp4)** formats  
-- ⚡ Fast & reliable (powered by `yt-dlp`)  
-- 🛠 Usable both as a **CLI** and as a **library**  
+## Features
+- Download single YouTube videos  
+- Download entire playlists in one command  
+- Support for both **audio-only (mp3)** and **video (mp4)** formats  
+- Fast & reliable (powered by `yt-dlp`)  
+- Usable both as a **CLI** and as a **library**  
 
 &nbsp;
 
-## 🚀 Installation
+## Installation
 
 ### As CLI (global)
 ```bash
@@ -34,7 +34,7 @@ npm install ytsave
 
 &nbsp;
 
-## 📥 Install yt-dlp & ffmpeg
+## Install yt-dlp & ffmpeg
 
 ytsave relies on the external tool `yt-dlp` to download media and (optionally) `ffmpeg` to merge separate video/audio streams. Install them on your system and ensure they're available on your PATH before running the CLI.
 
@@ -85,7 +85,7 @@ ffmpeg -version
 ```
 &nbsp;
 
-## 💻 CLI Usage
+## CLI Usage
 
 ### Download a single video or playlist
 
@@ -114,7 +114,7 @@ ytsave https://www.youtube.com/playlist?list=PL123456789 --format mp3 --output .
 
 &nbsp;
 
-## 📖 Library Usage
+## Library Usage
 
 ### Import in ESM
 
@@ -142,27 +142,7 @@ await downloadPlaylist("https://www.youtube.com/playlist?list=PL123456789", {
 
 &nbsp;
 
-## ⚙️ API
-
-### `downloadVideo(url, options)`
-
-Downloads a single YouTube video.
-
-* `url` *(string)*: YouTube video URL
-* `options.format` *(string)*: `"mp4"` or `"mp3"`
-* `options.output` *(string)*: Output directory path
-
-### `downloadPlaylist(url, options)`
-
-Downloads an entire YouTube playlist.
-
-* `url` *(string)*: YouTube playlist URL
-* `options.format` *(string)*: `"mp4"` or `"mp3"`
-* `options.output` *(string)*: Output directory path
-
-&nbsp;
-
-## ⚠️ Disclaimer
+## Disclaimer
 
 This project is for **educational purposes only**.
 Downloading videos or music from YouTube may violate **YouTube’s Terms of Service**.
