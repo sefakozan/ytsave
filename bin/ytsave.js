@@ -1,58 +1,480 @@
 #!/usr/bin/env node
-import { downloadVideo, downloadPlaylist } from "../src/index.js";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  download,
+  downloadPlaylist,
+  downloadVideo,
+  ensureBinaries,
+  getBinaryStatus,
+  getVideoInfo,
+  SUPPORTED_FORMATS,
+  updateBinaries,
+} from "../src/index.js";
+import {
+  formatDuration,
+  ProgressReporter,
+  runInteractiveWizard,
+  style,
+} from "../src/cli-ui.js";
 
-function printHelp() {
-  console.log(`ytsave <url> [--format mp4|mp3] [--output <path>]\n\nOptions:\n  --format <mp4|mp3>   Output format (default: mp4)\n  --output <path>      Output directory (default: current folder)\n  --help               Show this help message`);
-}
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-function parseArgs(argv) {
-  const args = { format: "mp4", output: undefined, url: undefined };
-  const rest = argv.slice(2);
-  if (!rest.length) return args;
-
-  for (let i = 0; i < rest.length; i++) {
-    const a = rest[i];
-    if (a === "--help" || a === "-h") {
-      args.help = true;
-    } else if (a === "--format") {
-      const v = rest[i + 1];
-      if (!v) throw new Error("--format requires a value");
-      if (v !== "mp3" && v !== "mp4") throw new Error("--format must be 'mp3' or 'mp4'");
-      args.format = v;
-      i++;
-    } else if (a === "--output") {
-      const v = rest[i + 1];
-      if (!v) throw new Error("--output requires a value");
-      args.output = v;
-      i++;
-    } else if (!a.startsWith("-") && !args.url) {
-      args.url = a;
-    } else {
-      // ignore unknown flags for now
-    }
-  }
-
-  return args;
-}
-
-(async function main() {
+function getPackageVersion() {
   try {
-    const opts = parseArgs(process.argv);
-    if (opts.help || !opts.url) {
-      printHelp();
-      process.exit(opts.help ? 0 : 1);
-    }
-
-    const url = opts.url;
-    const isPlaylist = url.includes("playlist") || url.includes("list=");
-
-    if (isPlaylist) {
-      await downloadPlaylist(url, { format: opts.format, output: opts.output });
-    } else {
-      await downloadVideo(url, { format: opts.format, output: opts.output });
-    }
-  } catch (err) {
-    console.error("Error:", err.message || err);
-    process.exit(1);
+    const pkgPath = path.resolve(__dirname, "..", "package.json");
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+    return pkg.version || "3.0.0";
+  } catch {
+    return "3.0.0";
   }
-})();
+}
+
+export function printHelp(version = getPackageVersion()) {
+  console.log(`${style.bold("ytsave")} v${version}
+Zero-setup YouTube video and playlist downloader for Node.js.
+
+${style.bold("Usage:")}
+  ytsave                                   Launch interactive download wizard
+  ytsave <url> [options]                   Download a video or playlist
+  ytsave info <url> [--json]               Inspect video or playlist metadata
+  ytsave update                            Update managed yt-dlp and verify ffmpeg
+  ytsave doctor                            Show binary paths and environment status
+
+${style.bold("Options:")}
+  -f, --format <format>                    Output format: mp4, mp3, m4a, webm, mkv, wav, flac, opus (default: mp4)
+  -q, --quality <quality>                  Quality: best, 2160p, 1440p, 1080p, 720p, 480p, 360p (default: best)
+  -o, --output <dir>                       Output directory (default: current directory)
+      --playlist                           Download entire playlist if URL contains list=
+      --no-playlist                        Download single video only
+      --playlist-items <range>             Playlist items to download (e.g. 1-5 or 1,3,7)
+      --subtitles [langs]                  Download subtitles (default: en.*,tr.*)
+      --embed-metadata                     Embed media metadata tags
+      --embed-thumbnail                    Embed cover thumbnail into output file
+      --cookies-from-browser <browser>     Read cookies from browser (chrome, firefox, safari, edge, brave)
+      --cookies <file>                     Path to Netscape cookies.txt file
+      --proxy <url>                        HTTP/SOCKS proxy URL
+      --quiet                              Suppress progress output
+      --verbose                            Show raw yt-dlp console output
+  -v, --version                            Print ytsave version
+  -h, --help                               Show this help message
+
+${style.bold("Examples:")}
+  ytsave
+  ytsave https://www.youtube.com/watch?v=dQw4w9WgXcQ
+  ytsave https://www.youtube.com/watch?v=dQw4w9WgXcQ -f mp4 -q 1080p -o ./videos
+  ytsave https://www.youtube.com/playlist?list=PL123456789 -f mp3 -o ./music
+  ytsave info https://www.youtube.com/watch?v=dQw4w9WgXcQ`);
+}
+
+/**
+ * Parse CLI arguments cleanly with support for subcommands, short flags, and `--flag=value`.
+ * @param {string[]} argv
+ */
+export function parseCliArgs(argv) {
+  const result = {
+    command: "download",
+    url: undefined,
+    format: "mp4",
+    quality: "best",
+    output: undefined,
+    playlist: undefined,
+    playlistItems: undefined,
+    subtitles: undefined,
+    embedMetadata: false,
+    embedThumbnail: false,
+    cookiesFromBrowser: undefined,
+    cookiesFile: undefined,
+    proxy: undefined,
+    json: false,
+    quiet: false,
+    verbose: false,
+    help: false,
+    version: false,
+  };
+
+  const rawArgs = argv.slice(2);
+  if (rawArgs.length === 0) {
+    result.command = "wizard";
+    return result;
+  }
+
+  // Expand `--key=value` tokens into `["--key", "value"]`
+  const tokens = [];
+  for (const token of rawArgs) {
+    if (token.startsWith("--") && token.includes("=")) {
+      const eq = token.indexOf("=");
+      tokens.push(token.slice(0, eq), token.slice(eq + 1));
+    } else {
+      tokens.push(token);
+    }
+  }
+
+  const subcommands = new Set(["download", "wizard", "info", "update", "doctor", "setup"]);
+  let index = 0;
+  if (subcommands.has(tokens[0])) {
+    result.command = tokens[0];
+    index = 1;
+  }
+
+  const takeValue = (flagName) => {
+    const val = tokens[index + 1];
+    if (val === undefined || val.startsWith("-")) {
+      throw new Error(`${flagName} requires a value`);
+    }
+    index++;
+    return val;
+  };
+
+  for (; index < tokens.length; index++) {
+    const arg = tokens[index];
+
+    if (arg === "--") {
+      if (!result.url && tokens[index + 1]) {
+        result.url = tokens[index + 1];
+      }
+      break;
+    }
+
+    switch (arg) {
+      case "-h":
+      case "--help":
+        result.help = true;
+        break;
+      case "-v":
+      case "--version":
+        result.version = true;
+        break;
+      case "-f":
+      case "--format": {
+        const fmt = takeValue(arg).toLowerCase();
+        if (!SUPPORTED_FORMATS.includes(fmt)) {
+          throw new Error(
+            `Unsupported --format "${fmt}". Choose one of: ${SUPPORTED_FORMATS.join(", ")}`
+          );
+        }
+        result.format = fmt;
+        break;
+      }
+      case "-q":
+      case "--quality":
+        result.quality = takeValue(arg).toLowerCase();
+        break;
+      case "-o":
+      case "--output":
+        result.output = takeValue(arg);
+        break;
+      case "--playlist":
+        result.playlist = true;
+        break;
+      case "--no-playlist":
+        result.playlist = false;
+        break;
+      case "--playlist-items":
+        result.playlistItems = takeValue(arg);
+        break;
+      case "--subtitles": {
+        const next = tokens[index + 1];
+        if (next && !next.startsWith("-")) {
+          result.subtitles = next;
+          index++;
+        } else {
+          result.subtitles = true;
+        }
+        break;
+      }
+      case "--embed-metadata":
+        result.embedMetadata = true;
+        break;
+      case "--embed-thumbnail":
+        result.embedThumbnail = true;
+        break;
+      case "--cookies-from-browser":
+        result.cookiesFromBrowser = takeValue(arg);
+        break;
+      case "--cookies":
+        result.cookiesFile = takeValue(arg);
+        break;
+      case "--proxy":
+        result.proxy = takeValue(arg);
+        break;
+      case "--json":
+        result.json = true;
+        break;
+      case "--quiet":
+        result.quiet = true;
+        break;
+      case "--verbose":
+        result.verbose = true;
+        break;
+      default:
+        if (arg.startsWith("-")) {
+          throw new Error(`Unknown option "${arg}". Run "ytsave --help" for usage.`);
+        }
+        if (!result.url) {
+          result.url = arg;
+        }
+        break;
+    }
+  }
+
+  return result;
+}
+
+async function handleDoctor() {
+  const status = await getBinaryStatus();
+  console.log(`${style.bold("ytsave environment diagnostics")}`);
+  console.log(style.dim("----------------------------------------"));
+  console.log(`Platform       : ${status.platform}-${status.arch}${status.musl ? " (musl)" : ""}`);
+  console.log(`Node.js        : ${status.nodeVersion} (${status.nodePath})`);
+  console.log(`Binary cache   : ${status.binDir}`);
+  console.log(
+    `yt-dlp         : ${
+      status.ytDlp.installed
+        ? `${style.green("ready")} (${status.ytDlp.version}, ${status.ytDlp.source}) -> ${status.ytDlp.path}`
+        : `${style.yellow("not yet downloaded")} (will auto-install on first run)`
+    }`
+  );
+  console.log(
+    `ffmpeg         : ${
+      status.ffmpeg.installed
+        ? `${style.green("ready")} (${status.ffmpeg.source}) -> ${status.ffmpeg.path}`
+        : `${style.yellow("not yet downloaded")} (will auto-install on first run)`
+    }`
+  );
+  console.log(
+    `ffprobe        : ${
+      status.ffmpeg.ffprobePath
+        ? `${style.green("ready")} -> ${status.ffmpeg.ffprobePath}`
+        : `${style.yellow("not yet downloaded")}`
+    }`
+  );
+}
+
+async function handleUpdate(opts) {
+  const reporter = new ProgressReporter({ quiet: opts.quiet });
+  try {
+    const res = await updateBinaries({
+      onSetupProgress: (evt) => reporter.onSetupProgress(evt),
+    });
+    reporter.done();
+    if (!opts.quiet) {
+      if (res.upToDate) {
+        console.log(`${style.green("Up to date:")} yt-dlp ${res.ytDlpVersion} (${res.ytDlpPath})`);
+      } else {
+        console.log(`${style.green("Updated:")} yt-dlp ${res.ytDlpVersion} (${res.ytDlpPath})`);
+      }
+      console.log(`${style.green("Verified:")} ffmpeg (${res.ffmpegSource}) -> ${res.ffmpegPath}`);
+    }
+  } finally {
+    reporter.done();
+  }
+}
+
+async function handleSetup(opts) {
+  const reporter = new ProgressReporter({ quiet: opts.quiet });
+  try {
+    const res = await ensureBinaries({
+      onSetupProgress: (evt) => reporter.onSetupProgress(evt),
+    });
+    reporter.done();
+    if (!opts.quiet) {
+      console.log(`${style.green("Ready:")} yt-dlp (${res.ytDlpSource}) -> ${res.ytDlpPath}`);
+      console.log(`${style.green("Ready:")} ffmpeg (${res.ffmpegSource}) -> ${res.ffmpegPath}`);
+    }
+  } finally {
+    reporter.done();
+  }
+}
+
+async function handleInfo(opts) {
+  if (!opts.url) {
+    throw new Error('Missing URL. Usage: ytsave info "<url>"');
+  }
+  const reporter = new ProgressReporter({ quiet: opts.quiet || opts.json });
+  try {
+    const info = await getVideoInfo(opts.url, {
+      playlist: opts.playlist,
+      cookiesFromBrowser: opts.cookiesFromBrowser,
+      cookiesFile: opts.cookiesFile,
+      proxy: opts.proxy,
+      onSetupProgress: (evt) => reporter.onSetupProgress(evt),
+    });
+    reporter.done();
+
+    if (opts.json) {
+      console.log(JSON.stringify(info, null, 2));
+      return;
+    }
+
+    if (info.type === "playlist") {
+      console.log(`${style.bold(info.title || "Playlist")}`);
+      console.log(style.dim("----------------------------------------"));
+      if (info.uploader) console.log(`Channel   : ${info.uploader}`);
+      console.log(`Items     : ${info.entryCount}`);
+      console.log(`URL       : ${info.webpageUrl}`);
+      if (info.entries.length > 0) {
+        console.log("");
+        const preview = info.entries.slice(0, 15);
+        for (const item of preview) {
+          const dur = item.duration ? ` (${formatDuration(item.duration)})` : "";
+          console.log(`  ${String(item.index).padStart(2, " ")}. ${item.title || item.id}${style.dim(dur)}`);
+        }
+        if (info.entries.length > preview.length) {
+          console.log(style.dim(`  ... and ${info.entries.length - preview.length} more items`));
+        }
+      }
+      return;
+    }
+
+    console.log(`${style.bold(info.title || "Video")}`);
+    console.log(style.dim("----------------------------------------"));
+    if (info.uploader) console.log(`Channel     : ${info.uploader}`);
+    if (info.duration !== null) console.log(`Duration    : ${formatDuration(info.duration)}`);
+    if (info.viewCount !== null) console.log(`Views       : ${info.viewCount.toLocaleString("en-US")}`);
+    if (info.availableResolutions.length > 0) {
+      console.log(`Resolutions : ${info.availableResolutions.join(", ")}`);
+    }
+    console.log(`URL         : ${info.webpageUrl}`);
+  } finally {
+    reporter.done();
+  }
+}
+
+async function handleDownload(opts) {
+  const reporter = new ProgressReporter({ quiet: opts.quiet || opts.verbose });
+  const abortController = new AbortController();
+
+  const onSigInt = () => {
+    reporter.done();
+    abortController.abort();
+  };
+  process.once("SIGINT", onSigInt);
+
+  try {
+    const commonOptions = {
+      format: opts.format,
+      quality: opts.quality,
+      output: opts.output,
+      playlist: opts.playlist,
+      playlistItems: opts.playlistItems,
+      subtitles: opts.subtitles,
+      embedMetadata: opts.embedMetadata,
+      embedThumbnail: opts.embedThumbnail,
+      cookiesFromBrowser: opts.cookiesFromBrowser,
+      cookiesFile: opts.cookiesFile,
+      proxy: opts.proxy,
+      verbose: opts.verbose,
+      quiet: opts.quiet,
+      signal: abortController.signal,
+      onSetupProgress: (evt) => reporter.onSetupProgress(evt),
+      onProgress: (evt) => reporter.onDownloadProgress(evt),
+    };
+
+    let res;
+    if (opts.playlist === true) {
+      res = await downloadPlaylist(opts.url, commonOptions);
+    } else if (opts.playlist === false) {
+      res = await downloadVideo(opts.url, commonOptions);
+    } else {
+      res = await download(opts.url, commonOptions);
+    }
+
+    reporter.done();
+
+    if (!opts.quiet) {
+      if (res.files.length > 1) {
+        console.log(
+          `${style.green("Completed:")} Downloaded ${res.files.length} files to ${style.bold(res.outputDir)}`
+        );
+      } else if (res.filePath) {
+        console.log(`${style.green("Saved:")} ${res.filePath}`);
+      } else {
+        console.log(`${style.green("Completed:")} Saved to ${res.outputDir}`);
+      }
+    }
+  } finally {
+    process.removeListener("SIGINT", onSigInt);
+    reporter.done();
+  }
+}
+
+export async function runCli(argv = process.argv) {
+  const version = getPackageVersion();
+  const opts = parseCliArgs(argv);
+
+  if (opts.version) {
+    console.log(version);
+    return 0;
+  }
+
+  if (opts.help) {
+    printHelp(version);
+    return 0;
+  }
+
+  if (opts.command === "doctor") {
+    await handleDoctor();
+    return 0;
+  }
+
+  if (opts.command === "update") {
+    await handleUpdate(opts);
+    return 0;
+  }
+
+  if (opts.command === "setup") {
+    await handleSetup(opts);
+    return 0;
+  }
+
+  if (opts.command === "info") {
+    await handleInfo(opts);
+    return 0;
+  }
+
+  if (opts.command === "wizard" || (opts.command === "download" && !opts.url)) {
+    if (!process.stdin.isTTY || !process.stdout.isTTY) {
+      printHelp(version);
+      return 1;
+    }
+    const wizardAnswers = await runInteractiveWizard(version);
+    await handleDownload({
+      ...opts,
+      ...wizardAnswers,
+      command: "download",
+    });
+    return 0;
+  }
+
+  await handleDownload(opts);
+  return 0;
+}
+
+function isExecutedAsCli() {
+  if (!process.argv[1]) return false;
+  const selfPath = fileURLToPath(import.meta.url);
+  if (path.resolve(process.argv[1]) === path.resolve(selfPath)) return true;
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(selfPath);
+  } catch {
+    return false;
+  }
+}
+
+if (isExecutedAsCli()) {
+  runCli(process.argv).then(
+    (code) => {
+      if (code !== 0) process.exitCode = code;
+    },
+    (err) => {
+      if (err?.name === "AbortError") {
+        console.error(style.yellow("Cancelled."));
+        process.exit(130);
+      }
+      console.error(`${style.red("Error:")} ${err?.message || err}`);
+      process.exit(1);
+    }
+  );
+}

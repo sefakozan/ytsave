@@ -1,7 +1,7 @@
 {
   "name": "ytsave",
-  "version": "1.0.7",
-  "description": "A simple and powerful Node.js tool to download YouTube **videos** and **playlists** with ease.  \r Works both as a **CLI tool** and as a **library**. 🎥🎶",
+  "version": "3.0.0",
+  "description": "Zero-setup YouTube video and playlist downloader for Node.js. Works as an interactive CLI and programmatic library.",
   "keywords": [
     "ytsave",
     "youtube",
@@ -13,6 +13,8 @@
     "playlist-downloader",
     "mp4",
     "mp3",
+    "m4a",
+    "webm",
     "audio",
     "video",
     "ffmpeg",
@@ -24,24 +26,43 @@
     "media",
     "download",
     "batch-download",
-    "stream-download",
     "playlist",
-    "save-video",
-    "save-audio"
+    "zero-setup"
   ],
-  "main": "src/index.js",
   "type": "module",
+  "main": "./src/index.js",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "import": "./src/index.js",
+      "default": "./src/index.js"
+    },
+    "./package.json": "./package.json"
+  },
   "bin": {
     "ytsave": "./bin/ytsave.js"
   },
+  "files": [
+    "bin",
+    "src",
+    "scripts/postinstall.js",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "postinstall": "node ./scripts/postinstall.js",
+    "test": "node --test",
+    "check": "node ./scripts/check.mjs"
   },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/sefakozan/ytsave.git"
   },
-  "author": "",
+  "author": "Sefa Kozan <sefakozan05@gmail.com> (https://github.com/sefakozan)",
   "license": "ISC",
   "bugs": {
     "url": "https://github.com/sefakozan/ytsave/issues"

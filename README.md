@@ -1,150 +1,178 @@
-
-<p align="right">
-<a href="https://www.npmjs.com/package/ytsave"><img src="https://nodei.co/npm/ytsave.svg?data=d"></a>
-</p>
-
 # ytsave
 
-A simple and powerful Node.js tool to download YouTube **videos** and **playlists** with ease.  
-Works both as a **CLI tool** and as a **library**. 🎥🎶  
+[![npm version](https://img.shields.io/npm/v/ytsave.svg)](https://www.npmjs.com/package/ytsave)
+[![npm downloads](https://img.shields.io/npm/dw/ytsave.svg)](https://www.npmjs.com/package/ytsave)
+[![license](https://img.shields.io/npm/l/ytsave.svg)](./LICENSE)
 
-&nbsp;
+Zero-setup YouTube video and playlist downloader for Node.js. Works out of the box as an **interactive CLI** and as a **typed programmatic library** — no manual Python, `yt-dlp`, `ffmpeg`, or external JavaScript runtime installation required.
 
-## Features
-- Download single YouTube videos  
-- Download entire playlists in one command  
-- Support for both **audio-only (mp3)** and **video (mp4)** formats  
-- Fast & reliable (powered by `yt-dlp`)  
-- Usable both as a **CLI** and as a **library**  
+---
 
-&nbsp;
+## Key Capabilities
 
-## Installation
+- **Zero external setup:** Automatically provisions verified standalone `yt-dlp` and static `ffmpeg` / `ffprobe` binaries for Windows, macOS, and Linux (including musl/Alpine) on first use.
+- **No Python or Deno required:** Standalone binaries bundle their own runtime, and `ytsave` automatically wires Node.js to solve YouTube JS challenges.
+- **Interactive CLI wizard:** Run `ytsave` without arguments for a guided, beginner-friendly prompt flow.
+- **High-quality video & audio:** Supports `mp4`, `webm`, `mkv`, `mp3`, `m4a`, `wav`, `flac`, and `opus` with selectable resolutions (`best`, `2160p` / `4k`, `1440p`, `1080p`, `720p`, `480p`, `360p`).
+- **Smart playlist handling:** Distinguishes single video links carrying a `list=` parameter from full playlist URLs.
+- **Typed Node.js API:** Returns structured file paths and metadata, supports `onProgress` callbacks, `AbortSignal` cancellation, `getVideoInfo()`, and ships full TypeScript definitions (`index.d.ts`) with zero npm dependencies.
 
-### As CLI (global)
+---
+
+## Quick Start
+
+### Run Instantly (No Installation)
+
+```bash
+npx ytsave
+```
+
+Or pass a URL directly:
+
+```bash
+npx ytsave "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+```
+
+### Install Globally (CLI)
+
 ```bash
 npm install -g ytsave
-````
+```
 
-### As dependency (library usage)
+### Install Locally (Library)
 
 ```bash
 npm install ytsave
 ```
 
-&nbsp;
+> Requires **Node.js 18** or newer.
 
-## Install yt-dlp & ffmpeg
-
-ytsave relies on the external tool `yt-dlp` to download media and (optionally) `ffmpeg` to merge separate video/audio streams. Install them on your system and ensure they're available on your PATH before running the CLI.
-
-Windows
-- Using winget:
-  ```powershell
-  winget install yt-dlp
-  ```
-- Using pip (if Python is installed):
-  ```powershell
-  pip install yt-dlp
-  ```
-- Using Scoop:
-  ```powershell
-  scoop install yt-dlp
-  ```
-- Using Chocolatey:
-  ```powershell
-  choco install yt-dlp
-  ```
-- Or download the `yt-dlp.exe` from the releases page and add it to your PATH:
-  https://github.com/yt-dlp/yt-dlp/releases
-
-macOS
-- Using Homebrew:
-  ```bash
-  brew install yt-dlp
-  ```
-
-Linux
-- Using pip:
-  ```bash
-  pip3 install --user yt-dlp
-  ```
-- Using your distro package manager (if available) or download the binary from the releases page.
-
-ffmpeg (optional but recommended)
-- ffmpeg is required if yt-dlp needs to merge separate video and audio streams (this happens when selecting the best video and best audio). Install ffmpeg via your platform package manager:
-  - Windows (scoop/choco) — `scoop install ffmpeg` or `choco install ffmpeg`
-  - macOS (Homebrew) — `brew install ffmpeg`
-  - Linux (apt/yum/pacman) — `sudo apt install ffmpeg` or equivalent
-
-After installing, verify both commands are available:
-
-```bash
-yt-dlp --version
-ffmpeg -version
-```
-&nbsp;
+---
 
 ## CLI Usage
 
-### Download a single video or playlist
+### Interactive Wizard
 
-#### No Parameters (default)
+Run `ytsave` with no arguments to launch the step-by-step wizard (URL, format, resolution, and output folder):
+
 ```bash
-ytsave https://www.youtube.com/watch?v=dQw4w9WgXcQ
+ytsave
 ```
 
-```bash
-ytsave https://www.youtube.com/playlist?list=PL123456789
-```
-
-#### With Parameters
-```bash
-ytsave https://www.youtube.com/watch?v=dQw4w9WgXcQ --format mp4 --output ./videos 
-```
+### Direct Commands
 
 ```bash
-ytsave https://www.youtube.com/playlist?list=PL123456789 --format mp3 --output ./music
+# Download best-quality MP4 to current directory
+ytsave "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+
+# Download 1080p MP4 into ./videos
+ytsave "https://www.youtube.com/watch?v=dQw4w9WgXcQ" -f mp4 -q 1080p -o ./videos
+
+# Extract MP3 audio from a playlist into ./music
+ytsave "https://www.youtube.com/playlist?list=PL123456789" -f mp3 -o ./music
+
+# Download specific items from a playlist
+ytsave "https://www.youtube.com/playlist?list=PL123456789" --playlist-items 1-5 -o ./videos
+
+# Inspect video or playlist metadata without downloading
+ytsave info "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+
+# Update managed yt-dlp binary to the latest release
+ytsave update
+
+# Check binary paths and environment diagnostics
+ytsave doctor
 ```
 
 ### CLI Options
 
-* `--format <mp4|mp3>` → Output format (default: `mp4`)
-* `--output <path>` → Output directory (default: current folder)
+| Option | Description | Default |
+| --- | --- | --- |
+| `-f, --format <fmt>` | Output format (`mp4`, `webm`, `mkv`, `mp3`, `m4a`, `wav`, `flac`, `opus`) | `mp4` |
+| `-q, --quality <q>` | Quality (`best`, `2160p`, `1440p`, `1080p`, `720p`, `480p`, `360p`, `worst`) | `best` |
+| `-o, --output <dir>` | Target output directory | `.` |
+| `--playlist` | Download entire playlist when URL contains `list=` | `false` |
+| `--no-playlist` | Force single-video download | — |
+| `--playlist-items <spec>` | Specific playlist items (e.g. `1-5` or `1,3,7`) | — |
+| `--subtitles [langs]` | Download subtitles (e.g. `tr,en`) | `en.*,tr.*` |
+| `--embed-metadata` | Embed metadata tags into output file | `false` |
+| `--embed-thumbnail` | Embed thumbnail cover into output file | `false` |
+| `--cookies-from-browser <name>` | Authenticate using browser cookies (`chrome`, `firefox`, `safari`, `edge`, `brave`) | — |
+| `--cookies <file>` | Path to Netscape `cookies.txt` file | — |
+| `--proxy <url>` | HTTP/HTTPS/SOCKS proxy URL | — |
+| `--quiet` | Suppress progress output | `false` |
+| `--verbose` | Stream raw `yt-dlp` output | `false` |
+| `-v, --version` | Print version | — |
+| `-h, --help` | Show help text | — |
 
-&nbsp;
+---
 
 ## Library Usage
 
-### Import in ESM
-
 ```js
-import { downloadVideo, downloadPlaylist } from "ytsave";
-```
+import {
+  downloadVideo,
+  downloadPlaylist,
+  getVideoInfo,
+} from "ytsave";
 
-### Download a single video
-
-```js
-await downloadVideo("https://www.youtube.com/watch?v=dQw4w9WgXcQ", {
+// 1. Download a single video with progress tracking
+const result = await downloadVideo("https://www.youtube.com/watch?v=dQw4w9WgXcQ", {
   format: "mp4",
+  quality: "1080p",
   output: "./videos",
+  onProgress: ({ phase, percent, speedBytesPerSec }) => {
+    if (phase === "downloading" && percent !== null) {
+      console.log(`Progress: ${percent.toFixed(1)}%`);
+    }
+  },
 });
-```
 
-### Download a playlist
+console.log("Saved file:", result.filePath);
 
-```js
-await downloadPlaylist("https://www.youtube.com/playlist?list=PL123456789", {
+// 2. Download a playlist as MP3
+const playlist = await downloadPlaylist("https://www.youtube.com/playlist?list=PL123456789", {
   format: "mp3",
   output: "./music",
 });
+
+console.log(`Downloaded ${playlist.files.length} tracks to ${playlist.outputDir}`);
+
+// 3. Fetch video metadata without downloading
+const info = await getVideoInfo("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+console.log(info.title, info.duration, info.availableResolutions);
 ```
 
-&nbsp;
+### Cancellation with `AbortController`
+
+```js
+import { downloadVideo } from "ytsave";
+
+const controller = new AbortController();
+setTimeout(() => controller.abort(), 15_000);
+
+await downloadVideo("https://www.youtube.com/watch?v=dQw4w9WgXcQ", {
+  signal: controller.signal,
+});
+```
+
+---
+
+## Configuration & Environment Variables
+
+| Variable | Description |
+| --- | --- |
+| `YTSAVE_BIN_DIR` | Custom directory for managed `yt-dlp` and `ffmpeg` binaries |
+| `YTSAVE_YTDLP_PATH` | Explicit path to a custom `yt-dlp` executable |
+| `YTSAVE_FFMPEG_PATH` | Explicit path to a custom `ffmpeg` executable or directory |
+| `YTSAVE_SKIP_BINARY_DOWNLOAD` | Set to `1` to skip binary provisioning during `npm install` (binaries will still auto-install on first run) |
+
+---
 
 ## Disclaimer
 
-This project is for **educational purposes only**.
-Downloading videos or music from YouTube may violate **YouTube’s Terms of Service**.
-Use responsibly.
+This project is provided for personal and educational use. Respect copyright laws and the Terms of Service of media platforms when downloading content.
 
+## License
+
+[ISC](./LICENSE)

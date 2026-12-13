@@ -1,0 +1,796 @@
+import { spawn } from "node:child_process";
+import fsp from "node:fs/promises";
+import path from "node:path";
+import { ensureBinaries, updateBinaries } from "./binaries.js";
+import { parseMediaUrl } from "./url.js";
+
+export const VIDEO_FORMATS = Object.freeze(["mp4", "webm", "mkv"]);
+export const AUDIO_FORMATS = Object.freeze(["mp3", "m4a", "wav", "flac", "opus"]);
+export const SUPPORTED_FORMATS = Object.freeze([...VIDEO_FORMATS, ...AUDIO_FORMATS]);
+
+export const QUALITY_HEIGHT_MAP = Object.freeze({
+  "4k": 2160,
+  "2160p": 2160,
+  "2k": 1440,
+  "1440p": 1440,
+  "1080p": 1080,
+  "720p": 720,
+  "480p": 480,
+  "360p": 360,
+  "240p": 240,
+});
+
+export const AUDIO_QUALITY_SET = new Set(["best", "320k", "256k", "192k", "128k", "worst"]);
+export const SUPPORTED_QUALITIES = Object.freeze([
+  "best",
+  "2160p",
+  "4k",
+  "1440p",
+  "2k",
+  "1080p",
+  "720p",
+  "480p",
+  "360p",
+  "240p",
+  "320k",
+  "256k",
+  "192k",
+  "128k",
+  "worst",
+]);
+
+const PROGRESS_PREFIX = "__YTSAVE_PROGRESS__";
+const POSTPROCESS_PREFIX = "__YTSAVE_POSTPROCESS__";
+const FILE_PREFIX = "__YTSAVE_FILE__";
+const DONE_PREFIX = "__YTSAVE_DONE__";
+
+/**
+ * Validate and normalize requested media format.
+ * @param {string} [format]
+ * @returns {string}
+ */
+export function normalizeFormat(format = "mp4") {
+  const normalized = String(format || "mp4").trim().toLowerCase();
+  if (!SUPPORTED_FORMATS.includes(normalized)) {
+    throw new Error(
+      `Unsupported format "${format}". Supported formats: ${SUPPORTED_FORMATS.join(", ")}`
+    );
+  }
+  return normalized;
+}
+
+/**
+ * Validate and normalize requested media quality.
+ * @param {string} [quality]
+ * @returns {string}
+ */
+export function normalizeQuality(quality = "best") {
+  const normalized = String(quality || "best").trim().toLowerCase();
+  if (!SUPPORTED_QUALITIES.includes(normalized)) {
+    throw new Error(
+      `Unsupported quality "${quality}". Supported qualities: best, 2160p (4k), 1440p (2k), 1080p, 720p, 480p, 360p, worst`
+    );
+  }
+  return normalized;
+}
+
+/**
+ * Build the `yt-dlp` format selector and post-processing flags for the target format & quality.
+ * @param {string} format
+ * @param {string} quality
+ * @returns {string[]}
+ */
+export function buildFormatArgs(format, quality = "best") {
+  const fmt = normalizeFormat(format);
+  const qual = normalizeQuality(quality);
+
+  if (AUDIO_FORMATS.includes(fmt)) {
+    const audioQuality =
+      qual === "worst"
+        ? "9"
+        : ["320k", "256k", "192k", "128k"].includes(qual)
+          ? qual.toUpperCase()
+          : "0";
+    return ["-f", "bestaudio/best", "-x", "--audio-format", fmt, "--audio-quality", audioQuality];
+  }
+
+  if (qual === "worst") {
+    return [
+      "-f",
+      fmt === "mp4" ? "worstvideo[ext=mp4]+worstaudio[ext=m4a]/worst[ext=mp4]/worst" : "worstvideo+worstaudio/worst",
+      "--merge-output-format",
+      fmt,
+    ];
+  }
+
+  const maxHeight = QUALITY_HEIGHT_MAP[qual] || null;
+
+  if (fmt === "mp4") {
+    if (maxHeight && maxHeight >= 1440) {
+      // YouTube typically serves 1440p and 2160p in VP9/AV1 streams; allow remuxing into MP4 container.
+      return [
+        "-f",
+        `bestvideo[height<=${maxHeight}]+bestaudio/best[height<=${maxHeight}]/best`,
+        "--merge-output-format",
+        "mp4",
+      ];
+    }
+    if (maxHeight) {
+      return [
+        "-f",
+        `bestvideo[height<=${maxHeight}][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=${maxHeight}]+bestaudio/best[height<=${maxHeight}][ext=mp4]/best[height<=${maxHeight}]/best`,
+        "--merge-output-format",
+        "mp4",
+      ];
+    }
+    return [
+      "-f",
+      "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best",
+      "--merge-output-format",
+      "mp4",
+    ];
+  }
+
+  // webm / mkv
+  const heightFilter = maxHeight ? `[height<=${maxHeight}]` : "";
+  return [
+    "-f",
+    `bestvideo${heightFilter}+bestaudio/best${heightFilter}/best`,
+    "--merge-output-format",
+    fmt,
+  ];
+}
+
+/**
+ * Parse a structured progress line emitted by yt-dlp `--progress-template`.
+ * @param {string} line
+ */
+export function parseProgressLine(line) {
+  const idx = line.indexOf(PROGRESS_PREFIX);
+  if (idx !== -1) {
+    const payload = line.slice(idx + PROGRESS_PREFIX.length);
+    const [
+      percentRaw = "",
+      downloadedRaw = "",
+      totalRaw = "",
+      estimateRaw = "",
+      speedRaw = "",
+      etaRaw = "",
+      titleRaw = "",
+      playlistIndexRaw = "",
+      playlistCountRaw = "",
+    ] = payload.split("|");
+
+    const parseNum = (val) => {
+      if (!val || val === "NA" || val === "None") return null;
+      const num = Number.parseFloat(val);
+      return Number.isFinite(num) ? num : null;
+    };
+
+    const cleanPercentStr = percentRaw.replace("%", "").trim();
+    const percentFromStr = parseNum(cleanPercentStr);
+    const downloadedBytes = parseNum(downloadedRaw);
+    const totalBytes = parseNum(totalRaw) ?? parseNum(estimateRaw);
+    const computedPercent =
+      percentFromStr ??
+      (downloadedBytes !== null && totalBytes && totalBytes > 0
+        ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 1000) / 10)
+        : null);
+
+    return {
+      phase: "downloading",
+      percent: computedPercent !== null ? Math.min(100, Math.max(0, computedPercent)) : null,
+      downloadedBytes,
+      totalBytes,
+      speedBytesPerSec: parseNum(speedRaw),
+      etaSeconds: parseNum(etaRaw),
+      title: titleRaw && titleRaw !== "NA" ? titleRaw.trim() : null,
+      playlistIndex: parseNum(playlistIndexRaw),
+      playlistCount: parseNum(playlistCountRaw),
+    };
+  }
+
+  const ppIdx = line.indexOf(POSTPROCESS_PREFIX);
+  if (ppIdx !== -1) {
+    const payload = line.slice(ppIdx + POSTPROCESS_PREFIX.length);
+    const [status = "", postprocessor = "", titleRaw = ""] = payload.split("|");
+    return {
+      phase: "processing",
+      status: status && status !== "NA" ? status.trim() : "started",
+      postprocessor: postprocessor && postprocessor !== "NA" ? postprocessor.trim() : null,
+      percent: 100,
+      downloadedBytes: null,
+      totalBytes: null,
+      speedBytesPerSec: null,
+      etaSeconds: null,
+      title: titleRaw && titleRaw !== "NA" ? titleRaw.trim() : null,
+      playlistIndex: null,
+      playlistCount: null,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Parse a structured output file line emitted by yt-dlp `--print`.
+ * @param {string} line
+ */
+export function parsePrintedFileLine(line) {
+  let prefix = null;
+  if (line.startsWith(FILE_PREFIX)) prefix = FILE_PREFIX;
+  else if (line.startsWith(DONE_PREFIX)) prefix = DONE_PREFIX;
+  if (!prefix) return null;
+
+  const [filePath = "", id = "", title = "", durationRaw = "", ext = ""] = line
+    .slice(prefix.length)
+    .split("\t");
+
+  if (!filePath || filePath === "NA") return null;
+  const dur = Number.parseFloat(durationRaw);
+  return {
+    filePath: filePath.trim(),
+    id: id && id !== "NA" ? id.trim() : null,
+    title: title && title !== "NA" ? title.trim() : null,
+    duration: Number.isFinite(dur) ? dur : null,
+    ext: ext && ext !== "NA" ? ext.trim() : null,
+  };
+}
+
+/**
+ * Build complete `yt-dlp` command-line arguments for a download request.
+ *
+ * @param {string} normalizedUrl
+ * @param {{
+ *   playlist: boolean,
+ *   format: string,
+ *   quality: string,
+ *   outputDir: string,
+ *   filenameTemplate?: string,
+ *   subtitles?: boolean | string,
+ *   embedMetadata?: boolean,
+ *   embedThumbnail?: boolean,
+ *   cookiesFromBrowser?: string,
+ *   cookiesFile?: string,
+ *   proxy?: string,
+ *   playlistStart?: number,
+ *   playlistEnd?: number,
+ *   playlistItems?: string,
+ *   extraArgs?: string[],
+ *   rawOutput?: boolean,
+ *   binaries: {nodePath: string, ffmpegLocation: string | null}
+ * }} config
+ * @returns {string[]}
+ */
+export function buildYtDlpArgs(normalizedUrl, config) {
+  const args = [
+    "--no-simulate",
+    "--newline",
+    "--trim-filenames",
+    "200",
+    "--js-runtimes",
+    `node:${config.binaries.nodePath}`,
+  ];
+
+  if (config.binaries.ffmpegLocation) {
+    args.push("--ffmpeg-location", config.binaries.ffmpegLocation);
+  }
+
+  if (process.platform === "win32") {
+    args.push("--windows-filenames");
+  }
+
+  if (config.playlist) {
+    args.push("--yes-playlist", "--ignore-errors");
+  } else {
+    args.push("--no-playlist");
+  }
+
+  const defaultTemplate = config.playlist
+    ? "%(playlist_title,playlist|Playlist)s/%(playlist_index)s - %(title)s.%(ext)s"
+    : "%(title)s.%(ext)s";
+
+  args.push("-P", config.outputDir, "-o", config.filenameTemplate || defaultTemplate);
+  args.push(...buildFormatArgs(config.format, config.quality));
+
+  if (config.subtitles) {
+    const langs = typeof config.subtitles === "string" ? config.subtitles : "en.*,tr.*";
+    args.push("--write-subs", "--write-auto-subs", "--sub-langs", langs);
+  }
+
+  if (config.embedMetadata) {
+    args.push("--embed-metadata");
+  }
+
+  if (config.embedThumbnail) {
+    args.push("--embed-thumbnail");
+  }
+
+  if (config.cookiesFromBrowser) {
+    args.push("--cookies-from-browser", config.cookiesFromBrowser);
+  }
+
+  if (config.cookiesFile) {
+    args.push("--cookies", path.resolve(process.cwd(), config.cookiesFile));
+  }
+
+  if (config.proxy) {
+    args.push("--proxy", config.proxy);
+  }
+
+  if (Number.isInteger(config.playlistStart) && config.playlistStart > 0) {
+    args.push("--playlist-start", String(config.playlistStart));
+  }
+
+  if (Number.isInteger(config.playlistEnd) && config.playlistEnd > 0) {
+    args.push("--playlist-end", String(config.playlistEnd));
+  }
+
+  if (config.playlistItems) {
+    args.push("--playlist-items", String(config.playlistItems));
+  }
+
+  if (!config.rawOutput) {
+    args.push(
+      "--progress",
+      "--no-warnings",
+      "--progress-template",
+      `download:${PROGRESS_PREFIX}%(progress._percent_str)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(info.title)s|%(info.playlist_index)s|%(info.n_entries)s`,
+      "--progress-template",
+      `postprocess:${POSTPROCESS_PREFIX}%(progress.status)s|%(progress.postprocessor)s|%(info.title)s`,
+      "--print",
+      `after_move:${FILE_PREFIX}%(filepath,_filename|)s\t%(id|)s\t%(title|)s\t%(duration|)s\t%(ext|)s`,
+      "--print",
+      `after_video:${DONE_PREFIX}%(filepath,_filename|)s\t%(id|)s\t%(title|)s\t%(duration|)s\t%(ext|)s`
+    );
+  }
+
+  if (Array.isArray(config.extraArgs) && config.extraArgs.length > 0) {
+    args.push(...config.extraArgs);
+  }
+
+  args.push("--", normalizedUrl);
+  return args;
+}
+
+/**
+ * Determine whether an error message looks like a stale YouTube extractor issue
+ * where auto-updating `yt-dlp` could heal the download.
+ * @param {string} message
+ */
+function isPotentialOutdatedExtractorError(message) {
+  const lower = message.toLowerCase();
+  return (
+    lower.includes("signature extraction failed") ||
+    lower.includes("nsig extraction failed") ||
+    lower.includes("unable to extract") ||
+    lower.includes("requested format is not available") ||
+    lower.includes("http error 403")
+  );
+}
+
+/**
+ * Spawn `yt-dlp` and parse structured progress & output metadata.
+ */
+function executeYtDlp(ytDlpPath, args, options = {}) {
+  return new Promise((resolve, reject) => {
+    const rawOutput = Boolean(options.rawOutput);
+    const child = spawn(ytDlpPath, args, {
+      cwd: options.cwd || process.cwd(),
+      shell: false,
+      windowsHide: true,
+      stdio: rawOutput ? "inherit" : ["ignore", "pipe", "pipe"],
+    });
+
+    /** @type {Map<string, {filePath: string, id: string | null, title: string | null, duration: number | null, ext: string | null}>} */
+    const filesMap = new Map();
+    const errorLines = [];
+    let aborted = false;
+
+    const onAbort = () => {
+      aborted = true;
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        // ignore
+      }
+    };
+
+    if (options.signal) {
+      if (options.signal.aborted) {
+        onAbort();
+      } else {
+        options.signal.addEventListener("abort", onAbort, { once: true });
+      }
+    }
+
+    const cleanupSignal = () => {
+      if (options.signal) {
+        options.signal.removeEventListener("abort", onAbort);
+      }
+    };
+
+    const handleLine = (rawLine, isStderr) => {
+      const line = rawLine.trim();
+      if (!line) return;
+
+      const progress = parseProgressLine(line);
+      if (progress) {
+        options.onProgress?.(progress);
+        return;
+      }
+
+      const fileEntry = parsePrintedFileLine(line);
+      if (fileEntry) {
+        const key = fileEntry.id || fileEntry.filePath;
+        const prev = filesMap.get(key);
+        filesMap.set(key, {
+          filePath: fileEntry.filePath || prev?.filePath,
+          id: fileEntry.id || prev?.id || null,
+          title: fileEntry.title || prev?.title || null,
+          duration: fileEntry.duration ?? prev?.duration ?? null,
+          ext: fileEntry.ext || prev?.ext || null,
+        });
+        return;
+      }
+
+      if (isStderr || line.startsWith("ERROR:")) {
+        errorLines.push(line.replace(/^ERROR:\s*/i, ""));
+      }
+    };
+
+    if (!rawOutput) {
+      let stdoutBuf = "";
+      let stderrBuf = "";
+
+      child.stdout.on("data", (chunk) => {
+        stdoutBuf += chunk.toString("utf8");
+        const lines = stdoutBuf.split(/\r?\n|\r/);
+        stdoutBuf = lines.pop() ?? "";
+        for (const l of lines) handleLine(l, false);
+      });
+
+      child.stderr.on("data", (chunk) => {
+        stderrBuf += chunk.toString("utf8");
+        const lines = stderrBuf.split(/\r?\n|\r/);
+        stderrBuf = lines.pop() ?? "";
+        for (const l of lines) handleLine(l, true);
+      });
+
+      child.on("close", () => {
+        if (stdoutBuf) handleLine(stdoutBuf, false);
+        if (stderrBuf) handleLine(stderrBuf, true);
+      });
+    }
+
+    child.on("error", (err) => {
+      cleanupSignal();
+      reject(new Error(`Failed to execute yt-dlp (${ytDlpPath}): ${err.message}`));
+    });
+
+    child.on("close", (code, signal) => {
+      cleanupSignal();
+      if (aborted) {
+        const abortErr = new Error("Download cancelled");
+        abortErr.name = "AbortError";
+        reject(abortErr);
+        return;
+      }
+
+      const files = Array.from(filesMap.values());
+      if (code === 0 || (options.playlist && files.length > 0 && code === 1)) {
+        resolve({ files, warnings: errorLines });
+        return;
+      }
+
+      const detail = errorLines.slice(-4).join(" | ");
+      reject(
+        new Error(
+          detail || `yt-dlp exited with code ${code}${signal ? ` (signal ${signal})` : ""}`
+        )
+      );
+    });
+  });
+}
+
+/**
+ * Core download runner supporting single videos and playlists, automatic binary provisioning,
+ * progress reporting, and self-healing updates on extractor failures.
+ *
+ * @param {string} url
+ * @param {Record<string, any>} [options]
+ * @param {{forceMode?: "video" | "playlist"}} [internal]
+ */
+async function runDownload(url, options = {}, internal = {}) {
+  const parsedUrl = parseMediaUrl(url);
+  const format = normalizeFormat(options.format || "mp4");
+  const quality = normalizeQuality(options.quality || "best");
+  const outputDir = path.resolve(process.cwd(), options.output || ".");
+
+  const isPlaylist =
+    internal.forceMode === "playlist"
+      ? true
+      : internal.forceMode === "video"
+        ? Boolean(options.playlist)
+        : options.playlist ?? parsedUrl.isPurePlaylist;
+
+  await fsp.mkdir(outputDir, { recursive: true });
+
+  const binaries = await ensureBinaries({
+    ytDlpPath: options.ytDlpPath,
+    ffmpegPath: options.ffmpegPath,
+    binDir: options.binDir,
+    needFfmpeg: true,
+    signal: options.signal,
+    onSetupProgress: options.onSetupProgress,
+  });
+
+  const buildArgsFor = (binInfo) =>
+    buildYtDlpArgs(parsedUrl.url, {
+      playlist: isPlaylist,
+      format,
+      quality,
+      outputDir,
+      filenameTemplate: options.filenameTemplate,
+      subtitles: options.subtitles,
+      embedMetadata: options.embedMetadata,
+      embedThumbnail: options.embedThumbnail,
+      cookiesFromBrowser: options.cookiesFromBrowser,
+      cookiesFile: options.cookiesFile,
+      proxy: options.proxy,
+      playlistStart: options.playlistStart,
+      playlistEnd: options.playlistEnd,
+      playlistItems: options.playlistItems,
+      extraArgs: options.extraArgs,
+      rawOutput: options.verbose || options.rawOutput,
+      binaries: binInfo,
+    });
+
+  try {
+    const execResult = await executeYtDlp(binaries.ytDlpPath, buildArgsFor(binaries), {
+      cwd: outputDir,
+      playlist: isPlaylist,
+      rawOutput: options.verbose || options.rawOutput,
+      signal: options.signal,
+      onProgress: options.onProgress,
+    });
+
+    const primary = execResult.files[0] || null;
+    return {
+      url: parsedUrl.url,
+      isPlaylist,
+      format,
+      quality,
+      outputDir,
+      filePath: primary?.filePath || null,
+      title: primary?.title || null,
+      files: execResult.files,
+    };
+  } catch (err) {
+    const canAutoHeal =
+      options.autoUpdateOnError !== false &&
+      binaries.ytDlpSource !== "custom" &&
+      err?.name !== "AbortError" &&
+      isPotentialOutdatedExtractorError(err?.message || "");
+
+    if (!canAutoHeal) {
+      throw err;
+    }
+
+    const updated = await updateBinaries({
+      binDir: options.binDir,
+      signal: options.signal,
+      onSetupProgress: options.onSetupProgress,
+    }).catch(() => null);
+
+    if (!updated || (!updated.updated && binaries.ytDlpSource === "managed")) {
+      throw err;
+    }
+
+    const refreshedBinaries = {
+      ...binaries,
+      ytDlpPath: updated.ytDlpPath,
+      ytDlpSource: "managed",
+    };
+
+    const retryResult = await executeYtDlp(
+      refreshedBinaries.ytDlpPath,
+      buildArgsFor(refreshedBinaries),
+      {
+        cwd: outputDir,
+        playlist: isPlaylist,
+        rawOutput: options.verbose || options.rawOutput,
+        signal: options.signal,
+        onProgress: options.onProgress,
+      }
+    );
+
+    const primary = retryResult.files[0] || null;
+    return {
+      url: parsedUrl.url,
+      isPlaylist,
+      format,
+      quality,
+      outputDir,
+      filePath: primary?.filePath || null,
+      title: primary?.title || null,
+      files: retryResult.files,
+    };
+  }
+}
+
+/**
+ * Download a single YouTube/media video.
+ * Fully backward-compatible with `ytsave@1.x` (`downloadVideo(url, { format, output })`).
+ *
+ * @param {string} url
+ * @param {import("./index.js").DownloadOptions} [options]
+ */
+export async function downloadVideo(url, options = {}) {
+  return runDownload(url, options, { forceMode: "video" });
+}
+
+/**
+ * Download an entire YouTube playlist.
+ * Fully backward-compatible with `ytsave@1.x` (`downloadPlaylist(url, { format, output })`).
+ *
+ * @param {string} url
+ * @param {import("./index.js").DownloadOptions} [options]
+ */
+export async function downloadPlaylist(url, options = {}) {
+  return runDownload(url, { ...options, playlist: true }, { forceMode: "playlist" });
+}
+
+/**
+ * Smart download function that automatically downloads a playlist for `/playlist?list=...` URLs
+ * and a single video for `/watch?v=...` URLs (unless `options.playlist` overrides it).
+ *
+ * @param {string} url
+ * @param {import("./index.js").DownloadOptions} [options]
+ */
+export async function download(url, options = {}) {
+  return runDownload(url, options);
+}
+
+/**
+ * Fetch metadata for a YouTube video or playlist without downloading media files.
+ *
+ * @param {string} url
+ * @param {{
+ *   playlist?: boolean,
+ *   cookiesFromBrowser?: string,
+ *   cookiesFile?: string,
+ *   proxy?: string,
+ *   ytDlpPath?: string,
+ *   binDir?: string,
+ *   signal?: AbortSignal,
+ *   onSetupProgress?: (event: any) => void
+ * }} [options]
+ */
+export async function getVideoInfo(url, options = {}) {
+  const parsedUrl = parseMediaUrl(url);
+  const binaries = await ensureBinaries({
+    ytDlpPath: options.ytDlpPath,
+    binDir: options.binDir,
+    needFfmpeg: false,
+    signal: options.signal,
+    onSetupProgress: options.onSetupProgress,
+  });
+
+  const isPlaylist = options.playlist ?? parsedUrl.isPurePlaylist;
+  const args = [
+    "--dump-single-json",
+    "--no-warnings",
+    "--js-runtimes",
+    `node:${binaries.nodePath}`,
+  ];
+
+  if (isPlaylist) {
+    args.push("--yes-playlist", "--flat-playlist");
+  } else {
+    args.push("--no-playlist");
+  }
+
+  if (options.cookiesFromBrowser) {
+    args.push("--cookies-from-browser", options.cookiesFromBrowser);
+  }
+  if (options.cookiesFile) {
+    args.push("--cookies", path.resolve(process.cwd(), options.cookiesFile));
+  }
+  if (options.proxy) {
+    args.push("--proxy", options.proxy);
+  }
+
+  args.push("--", parsedUrl.url);
+
+  const rawJson = await new Promise((resolve, reject) => {
+    const child = spawn(binaries.ytDlpPath, args, {
+      stdio: ["ignore", "pipe", "pipe"],
+      shell: false,
+      windowsHide: true,
+    });
+
+    const stdoutChunks = [];
+    const stderrChunks = [];
+    let aborted = false;
+
+    const onAbort = () => {
+      aborted = true;
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        // ignore
+      }
+    };
+
+    if (options.signal) {
+      if (options.signal.aborted) onAbort();
+      else options.signal.addEventListener("abort", onAbort, { once: true });
+    }
+
+    child.stdout.on("data", (c) => stdoutChunks.push(c));
+    child.stderr.on("data", (c) => stderrChunks.push(c));
+    child.on("error", (err) => reject(new Error(`Failed to execute yt-dlp: ${err.message}`)));
+    child.on("close", (code) => {
+      if (options.signal) options.signal.removeEventListener("abort", onAbort);
+      if (aborted) {
+        const abortErr = new Error("Metadata request cancelled");
+        abortErr.name = "AbortError";
+        reject(abortErr);
+        return;
+      }
+      if (code !== 0) {
+        const msg = Buffer.concat(stderrChunks).toString("utf8").trim().replace(/^ERROR:\s*/i, "");
+        reject(new Error(msg || `yt-dlp exited with code ${code}`));
+        return;
+      }
+      resolve(Buffer.concat(stdoutChunks).toString("utf8"));
+    });
+  });
+
+  const data = JSON.parse(rawJson);
+
+  if (data._type === "playlist" || Array.isArray(data.entries)) {
+    const entries = (data.entries || []).filter(Boolean).map((entry, index) => ({
+      index: index + 1,
+      id: entry.id || null,
+      title: entry.title || null,
+      duration: typeof entry.duration === "number" ? entry.duration : null,
+      url: entry.url || (entry.id ? `https://www.youtube.com/watch?v=${entry.id}` : null),
+      uploader: entry.uploader || entry.channel || null,
+    }));
+
+    return {
+      type: "playlist",
+      id: data.id || parsedUrl.playlistId || null,
+      title: data.title || null,
+      uploader: data.uploader || data.channel || null,
+      entryCount: data.playlist_count ?? entries.length,
+      webpageUrl: data.webpage_url || parsedUrl.url,
+      entries,
+    };
+  }
+
+  const heights = Array.from(
+    new Set(
+      (data.formats || [])
+        .map((f) => f.height)
+        .filter((h) => typeof h === "number" && h >= 144)
+    )
+  ).sort((a, b) => b - a);
+
+  return {
+    type: "video",
+    id: data.id || parsedUrl.videoId || null,
+    title: data.title || null,
+    description: data.description || null,
+    uploader: data.uploader || data.channel || null,
+    channelUrl: data.channel_url || data.uploader_url || null,
+    duration: typeof data.duration === "number" ? data.duration : null,
+    viewCount: typeof data.view_count === "number" ? data.view_count : null,
+    uploadDate: data.upload_date || null,
+    thumbnail: data.thumbnail || null,
+    webpageUrl: data.webpage_url || parsedUrl.url,
+    availableResolutions: heights.map((h) => `${h}p`),
+  };
+}
