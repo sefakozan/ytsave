@@ -347,7 +347,7 @@ function requestStreamOnce(url, options = {}) {
       url,
       {
         headers: {
-          "User-Agent": "ytsave/3.0.0 (+https://github.com/sefakozan/ytsave)",
+          "User-Agent": "ytsave/3.0.1 (+https://github.com/sefakozan/ytsave)",
           Accept: "*/*",
         },
         lookup,

@@ -1,12 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseCliArgs } from "../bin/ytsave.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const cliPath = path.resolve(__dirname, "..", "bin", "ytsave.js");
+const pkgVersion = JSON.parse(
+  fs.readFileSync(path.resolve(__dirname, "..", "package.json"), "utf8")
+).version;
 
 test("parseCliArgs maintains full backward compatibility with v1.x CLI invocations", () => {
   const parsed = parseCliArgs([
@@ -66,7 +70,7 @@ test("parseCliArgs rejects unknown flags and invalid formats", () => {
 test("CLI executable responds to --version, --help, and doctor cleanly", () => {
   const ver = spawnSync(process.execPath, [cliPath, "--version"], { encoding: "utf8" });
   assert.equal(ver.status, 0);
-  assert.equal(ver.stdout.trim(), "3.0.0");
+  assert.equal(ver.stdout.trim(), pkgVersion);
 
   const help = spawnSync(process.execPath, [cliPath, "--help"], { encoding: "utf8" });
   assert.equal(help.status, 0);

@@ -1,6 +1,6 @@
 {
   "name": "ytsave",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "Zero-setup YouTube video and playlist downloader for Node.js. Works as an interactive CLI and programmatic library.",
   "keywords": [
     "ytsave",
@@ -63,7 +63,7 @@
     "url": "git+https://github.com/sefakozan/ytsave.git"
   },
   "author": "Sefa Kozan <sefakozan05@gmail.com> (https://github.com/sefakozan)",
-  "license": "ISC",
+  "license": "Apache-2.0",
   "bugs": {
     "url": "https://github.com/sefakozan/ytsave/issues"
   },
