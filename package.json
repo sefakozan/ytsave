@@ -41,7 +41,7 @@
     "./package.json": "./package.json"
   },
   "bin": {
-    "ytsave": "./bin/ytsave.js"
+    "ytsave": "bin/ytsave.js"
   },
   "files": [
     "bin",
