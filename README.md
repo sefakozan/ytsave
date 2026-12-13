@@ -1,8 +1,8 @@
-# ytsave
+<p align="right">
+<a href="https://www.npmjs.com/package/ytsave"><img src="https://nodei.co/npm/ytsave.svg?data=d"></a>
+</p>
 
-[![npm version](https://img.shields.io/npm/v/ytsave.svg)](https://www.npmjs.com/package/ytsave)
-[![npm downloads](https://img.shields.io/npm/dw/ytsave.svg)](https://www.npmjs.com/package/ytsave)
-[![license](https://img.shields.io/npm/l/ytsave.svg)](./LICENSE)
+# ytsave
 
 Zero-setup YouTube video and playlist downloader for Node.js. Works out of the box as an **interactive CLI** and as a **typed programmatic library** — no manual Python, `yt-dlp`, `ffmpeg`, or external JavaScript runtime installation required.
 
