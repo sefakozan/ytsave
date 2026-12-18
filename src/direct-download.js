@@ -163,7 +163,7 @@ export async function downloadDirect(media, { format, quality, maxHeight, output
     const handle = await fsp.open(partial, "r");
     try {
       const header = Buffer.alloc(8);
-      const { bytesRead } = await handle.read(header);
+      const { bytesRead } = await handle.read(header, 0, header.length, 0);
       if (bytesRead !== header.length || header.toString("ascii", 4) !== "ftyp") {
         throw new DirectDownloadUnavailable("YouTube returned an invalid MP4 container");
       }
