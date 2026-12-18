@@ -10,6 +10,8 @@ const isColorEnabled =
 const ansi = (open, close) => (text) =>
   isColorEnabled ? `\x1b[${open}m${text}\x1b[${close}m` : String(text);
 
+const progressGreen = ansi(process.stdout.hasColors?.(2 ** 24) ? "38;2;105;240;136" : "92", "39");
+
 export const style = {
   bold: ansi("1", "22"),
   dim: ansi("2", "22"),
@@ -79,7 +81,7 @@ function renderBar(percent, width) {
   const steps = Math.round(clamped / 100 * width * 8);
   const full = Math.floor(steps / 8);
   const edge = ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉"][steps % 8];
-  return style.cyan("█".repeat(full) + edge) + style.dim("░".repeat(width - full - edge.length));
+  return progressGreen("█".repeat(full) + edge) + style.dim("░".repeat(width - full - edge.length));
 }
 
 /**

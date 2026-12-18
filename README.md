@@ -12,9 +12,7 @@ npx ytsave "https://youtu.be/YE7VzlLtp-4"
 
 This saves an MP4 in the current folder. Add `-f mp3` for audio or `-o ./videos` to choose a folder. Pass a playlist URL to download the playlist, or run `npx ytsave` for guided setup.
 
-![ytsave terminal demo showing progress and the saved MP4 path](https://raw.githubusercontent.com/sefakozan/ytsave/main/docs/cli-demo.gif)
-
-*The terminal demo uses a local sample stream.*
+![ytsave terminal demo showing progress and the saved MP4 path](./docs/cli-demo.gif)
 
 npm installs the CLI without downloading media tools. Supported single-video MP4 and M4A streams download directly in Node.js. MP3 conversion, playlists, and videos that need audio and video merged use tools that ytsave prepares on demand.
 
