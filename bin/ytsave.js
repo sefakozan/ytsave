@@ -36,19 +36,22 @@ export function printHelp(version = getPackageVersion()) {
 Zero-setup YouTube video and playlist downloader for Node.js.
 
 ${style.bold("Usage:")}
-  ytsave                                   Launch interactive download wizard
+  ytsave                                   Start the guided download
   ytsave <url> [options]                   Download a video or playlist
   ytsave info <url> [--json]               Inspect video or playlist metadata
   ytsave update                            Update managed yt-dlp and verify ffmpeg
+  ytsave setup                             Install download tools in advance
   ytsave doctor                            Show binary paths and environment status
 
 ${style.bold("Options:")}
   -f, --format <format>                    Output format: mp4, mp3, m4a, webm, mkv, wav, flac, opus (default: mp4)
-  -q, --quality <quality>                  Quality: best, 2160p, 1440p, 1080p, 720p, 480p, 360p (default: best)
+  -q, --quality <quality>                  Quality, e.g. 1080p, 4k, 320k, worst (default: best)
   -o, --output <dir>                       Output directory (default: current directory)
       --playlist                           Download entire playlist if URL contains list=
       --no-playlist                        Download single video only
       --playlist-items <range>             Playlist items to download (e.g. 1-5 or 1,3,7)
+
+${style.bold("Advanced options:")}
       --subtitles [langs]                  Download subtitles (default: en.*,tr.*)
       --embed-metadata                     Embed media metadata tags
       --embed-thumbnail                    Embed cover thumbnail into output file
@@ -62,9 +65,8 @@ ${style.bold("Options:")}
 
 ${style.bold("Examples:")}
   ytsave
-  ytsave https://www.youtube.com/watch?v=dQw4w9WgXcQ
-  ytsave https://www.youtube.com/watch?v=dQw4w9WgXcQ -f mp4 -q 1080p -o ./videos
-  ytsave https://www.youtube.com/playlist?list=PL123456789 -f mp3 -o ./music
+  ytsave "https://youtu.be/dQw4w9WgXcQ" -q 1080p -o ./videos
+  ytsave "https://www.youtube.com/playlist?list=PL123456789" -f mp3 -o ./music
   ytsave info https://www.youtube.com/watch?v=dQw4w9WgXcQ`);
 }
 

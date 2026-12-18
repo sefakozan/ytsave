@@ -1,3 +1,4 @@
+import { ProgressReporter } from "../src/cli-ui.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -79,4 +80,30 @@ test("CLI executable responds to --version, --help, and doctor cleanly", () => {
   const doc = spawnSync(process.execPath, [cliPath, "doctor"], { encoding: "utf8" });
   assert.equal(doc.status, 0);
   assert.match(doc.stdout, /ytsave environment diagnostics/);
+});
+
+test("TTY progress displays playlist position and fractional blocks at narrow widths", (t) => {
+  const previousTerm = process.env.TERM;
+  process.env.TERM = "xterm-256color";
+  t.after(() => {
+    if (previousTerm === undefined) delete process.env.TERM;
+    else process.env.TERM = previousTerm;
+  });
+  const output = [];
+  const stream = { isTTY: true, columns: 39, write: (text) => output.push(text) };
+  const reporter = new ProgressReporter({ stream });
+  const progress = {
+    phase: "downloading", percent: 51, title: "\x1b[31mSame title\x1b[0m",
+    playlistIndex: 1, playlistCount: 2, downloadedBytes: 1024,
+    totalBytes: 2048, speedBytesPerSec: 1024, etaSeconds: 1,
+  };
+  reporter.onDownloadProgress(progress);
+  reporter.onDownloadProgress({ ...progress, playlistIndex: 2 });
+  reporter.onDownloadProgress({ ...progress, phase: "processing", playlistIndex: null });
+  reporter.done();
+  assert.match(output.join(""), /\[1\/2\] Same title/);
+  assert.match(output.join(""), /\[2\/2\] Same title/);
+  assert.match(output.join(""), /█+[▏▎▍▌▋▊▉]░+\s+51%/);
+  assert.match(output.join(""), /Preparing output/);
+  assert.equal(output.at(-1), "\r\x1b[2K");
 });

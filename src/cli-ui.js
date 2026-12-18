@@ -1,4 +1,5 @@
 import readline from "node:readline";
+import { stripVTControlCharacters } from "node:util";
 import { parseMediaUrl } from "./url.js";
 
 const isColorEnabled =
@@ -67,21 +68,18 @@ export function truncateText(text, maxLen) {
 }
 
 /**
- * Render an ASCII/block progress bar of fixed character width.
+ * Render a fixed-width bar with fractional blocks.
  * @param {number | null} percent 0..100
  * @param {number} [width]
  * @returns {string}
  */
-function renderBar(percent, width = 22) {
-  if (percent === null || !Number.isFinite(percent)) {
-    return style.dim(`[${"-".repeat(width)}]`);
-  }
+function renderBar(percent, width) {
+  if (!Number.isFinite(percent)) return style.dim("░".repeat(width));
   const clamped = Math.min(100, Math.max(0, percent));
-  const filled = Math.round((clamped / 100) * width);
-  const empty = Math.max(0, width - filled);
-  const activeBar = "=".repeat(filled) + (empty > 0 && filled < width ? ">" : "");
-  const restEmpty = Math.max(0, width - activeBar.length);
-  return `[${style.cyan(activeBar)}${style.dim(".".repeat(restEmpty))}]`;
+  const steps = Math.round(clamped / 100 * width * 8);
+  const full = Math.floor(steps / 8);
+  const edge = ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉"][steps % 8];
+  return style.cyan("█".repeat(full) + edge) + style.dim("░".repeat(width - full - edge.length));
 }
 
 /**
@@ -95,9 +93,11 @@ export class ProgressReporter {
   constructor(options = {}) {
     this.quiet = Boolean(options.quiet);
     this.stream = options.stream || process.stderr;
-    this.isTTY = Boolean(this.stream.isTTY);
+    this.isTTY = Boolean(this.stream.isTTY) && process.env.TERM !== "dumb";
     this.activeLine = false;
-    this.lastTitle = null;
+    this.lastItem = null;
+    this.lastPhase = null;
+    this.lastDraw = -Infinity;
     this.seenSetupBinaries = new Set();
     /** @type {Map<string, {downloadedBytes: number, totalBytes: number | null}>} */
     this.setupProgressMap = new Map();
@@ -117,12 +117,11 @@ export class ProgressReporter {
 
   updateTransient(text) {
     if (this.quiet || !this.isTTY) return;
-    const cols = Math.max(40, (this.stream.columns || 80) - 2);
-    // Strip ANSI sequences to measure visible length safely
-    const plain = text.replace(/\x1b\[[0-9;]*m/g, "");
+    const cols = Math.max(1, (this.stream.columns || 80) - 1);
+    const plain = stripVTControlCharacters(text);
     let output = text;
     if (plain.length > cols) {
-      output = plain.slice(0, cols - 3) + "...";
+      output = truncateText(plain, cols);
     }
     this.stream.write(`\r\x1b[2K${output}`);
     this.activeLine = true;
@@ -193,40 +192,44 @@ export class ProgressReporter {
   onDownloadProgress(evt) {
     if (this.quiet) return;
 
-    if (evt.title && evt.title !== this.lastTitle) {
-      this.lastTitle = evt.title;
-      const prefix =
-        evt.playlistIndex && evt.playlistCount
-          ? `[${evt.playlistIndex}/${evt.playlistCount}] `
-          : "";
-      this.writeLine(`${style.dim("Target:")} ${prefix}${style.bold(evt.title)}`);
+    const title = stripVTControlCharacters(evt.title || "").replace(/[\x00-\x1f\x7f-\x9f]/g, " ").trim();
+    const position = evt.playlistIndex;
+    const item = title ? JSON.stringify([position, title]) : this.lastItem;
+    const changedItem = evt.phase !== "processing" && item !== this.lastItem;
+    if (changedItem) {
+      this.lastItem = item;
+      const prefix = position ? `[${position}${evt.playlistCount ? `/${evt.playlistCount}` : ""}] ` : "";
+      this.writeLine(`${style.dim(prefix)}${style.bold(title)}`);
     }
 
     if (!this.isTTY) return;
 
+    const now = performance.now();
+    if (!changedItem && evt.phase === this.lastPhase && now - this.lastDraw < 80) return;
+    this.lastPhase = evt.phase;
+    this.lastDraw = now;
+
     if (evt.phase === "processing") {
-      this.updateTransient(`${style.cyan("Finalizing")}  Merging and converting media streams...`);
+      this.updateTransient(style.cyan("Preparing output…"));
       return;
     }
 
-    const bar = renderBar(evt.percent, 22);
-    const pct =
-      evt.percent !== null ? `${evt.percent.toFixed(1).padStart(5, " ")}%` : "  ... ";
-    const parts = [];
-    if (evt.totalBytes) {
-      parts.push(formatBytes(evt.totalBytes));
-    } else if (evt.downloadedBytes) {
-      parts.push(formatBytes(evt.downloadedBytes));
+    const columns = this.stream.columns || 80;
+    const barWidth = Math.max(4, Math.min(24, columns - 7));
+    const percent = Number.isFinite(evt.percent) ? `${Math.round(evt.percent)}%` : "…";
+    const parts = [`${renderBar(evt.percent, barWidth)} ${percent.padStart(4)}`];
+    const downloaded = formatBytes(evt.downloadedBytes);
+    const total = formatBytes(evt.totalBytes);
+    const size = downloaded && total ? `${downloaded} / ${total}` : downloaded || total;
+    const speed = formatBytes(evt.speedBytesPerSec);
+    const eta = Number.isFinite(evt.etaSeconds) && evt.etaSeconds >= 0 ? `ETA ${formatDuration(evt.etaSeconds)}` : "";
+    let width = barWidth + 5;
+    for (const detail of [size, speed && `${speed}/s`, eta].filter(Boolean)) {
+      if (width + detail.length + 2 >= columns) continue;
+      parts.push(style.dim(detail));
+      width += detail.length + 2;
     }
-    if (evt.speedBytesPerSec) {
-      parts.push(`${formatBytes(evt.speedBytesPerSec)}/s`);
-    }
-    if (evt.etaSeconds !== null && evt.etaSeconds >= 0) {
-      parts.push(`ETA ${formatDuration(evt.etaSeconds)}`);
-    }
-
-    const meta = parts.length ? `  ${style.dim(parts.join("  |  "))}` : "";
-    this.updateTransient(`${style.cyan("Downloading")} ${bar} ${pct}${meta}`);
+    this.updateTransient(parts.join("  "));
   }
 
   done() {
