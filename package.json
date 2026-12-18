@@ -1,6 +1,6 @@
 {
   "name": "ytsave",
-  "version": "3.0.1",
+  "version": "3.1.0",
   "description": "Zero-setup YouTube video and playlist downloader for Node.js. Works as an interactive CLI and programmatic library.",
   "keywords": [
     "ytsave",
@@ -46,7 +46,6 @@
   "files": [
     "bin",
     "src",
-    "scripts/postinstall.js",
     "LICENSE",
     "README.md"
   ],
@@ -54,7 +53,6 @@
     "node": ">=18.0.0"
   },
   "scripts": {
-    "postinstall": "node ./scripts/postinstall.js",
     "test": "node --test",
     "check": "node ./scripts/check.mjs"
   },

@@ -10,7 +10,8 @@ Zero-setup YouTube video and playlist downloader for Node.js. Works out of the b
 
 ## Key Capabilities
 
-- **Zero external setup:** Automatically provisions verified standalone `yt-dlp` and static `ffmpeg` / `ffprobe` binaries for Windows, macOS, and Linux (including musl/Alpine) on first use.
+- **Binary-free installation:** npm installation needs only Node.js. Standard single-video MP4 and M4A downloads use Node.js when YouTube offers a suitable ready-to-download stream.
+- **Binaries on demand:** MP3 conversion, streams requiring audio/video merging, playlists, other formats, advanced yt-dlp options, and YouTube access or extraction failures use the existing binary path. Verified `yt-dlp` and `ffmpeg` / `ffprobe` builds are provisioned when needed.
 - **No Python or Deno required:** Standalone binaries bundle their own runtime, and `ytsave` automatically wires Node.js to solve YouTube JS challenges.
 - **Interactive CLI wizard:** Run `ytsave` without arguments for a guided, beginner-friendly prompt flow.
 - **High-quality video & audio:** Supports `mp4`, `webm`, `mkv`, `mp3`, `m4a`, `wav`, `flac`, and `opus` with selectable resolutions (`best`, `2160p` / `4k`, `1440p`, `1080p`, `720p`, `480p`, `360p`).
@@ -165,7 +166,6 @@ await downloadVideo("https://www.youtube.com/watch?v=dQw4w9WgXcQ", {
 | `YTSAVE_BIN_DIR` | Custom directory for managed `yt-dlp` and `ffmpeg` binaries |
 | `YTSAVE_YTDLP_PATH` | Explicit path to a custom `yt-dlp` executable |
 | `YTSAVE_FFMPEG_PATH` | Explicit path to a custom `ffmpeg` executable or directory |
-| `YTSAVE_SKIP_BINARY_DOWNLOAD` | Set to `1` to skip binary provisioning during `npm install` (binaries will still auto-install on first run) |
 
 ---
 

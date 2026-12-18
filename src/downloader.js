@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { ensureBinaries, updateBinaries } from "./binaries.js";
+import { canDownloadDirectly, DirectDownloadUnavailable, downloadDirect } from "./direct-download.js";
 import { parseMediaUrl } from "./url.js";
 
 export const VIDEO_FORMATS = Object.freeze(["mp4", "webm", "mkv"]);
@@ -514,7 +515,38 @@ async function runDownload(url, options = {}, internal = {}) {
         ? Boolean(options.playlist)
         : options.playlist ?? parsedUrl.isPurePlaylist;
 
+  options.signal?.throwIfAborted();
   await fsp.mkdir(outputDir, { recursive: true });
+
+  const resultFor = (files) => ({
+    url: parsedUrl.url,
+    isPlaylist,
+    format,
+    quality,
+    outputDir,
+    filePath: files[0]?.filePath || null,
+    title: files[0]?.title || null,
+    files,
+  });
+
+  if (canDownloadDirectly(parsedUrl, format, isPlaylist, options)) {
+    try {
+      const file = await downloadDirect(parsedUrl, {
+        format,
+        quality,
+        maxHeight: QUALITY_HEIGHT_MAP[quality],
+        outputDir,
+        signal: options.signal,
+        onProgress: options.onProgress,
+      });
+      return resultFor([file]);
+    } catch (err) {
+      options.signal?.throwIfAborted();
+      if (!(err instanceof DirectDownloadUnavailable)) throw err;
+    }
+  }
+
+  options.signal?.throwIfAborted();
 
   const binaries = await ensureBinaries({
     ytDlpPath: options.ytDlpPath,
@@ -555,17 +587,7 @@ async function runDownload(url, options = {}, internal = {}) {
       onProgress: options.onProgress,
     });
 
-    const primary = execResult.files[0] || null;
-    return {
-      url: parsedUrl.url,
-      isPlaylist,
-      format,
-      quality,
-      outputDir,
-      filePath: primary?.filePath || null,
-      title: primary?.title || null,
-      files: execResult.files,
-    };
+    return resultFor(execResult.files);
   } catch (err) {
     const canAutoHeal =
       options.autoUpdateOnError !== false &&
@@ -605,17 +627,7 @@ async function runDownload(url, options = {}, internal = {}) {
       }
     );
 
-    const primary = retryResult.files[0] || null;
-    return {
-      url: parsedUrl.url,
-      isPlaylist,
-      format,
-      quality,
-      outputDir,
-      filePath: primary?.filePath || null,
-      title: primary?.title || null,
-      files: retryResult.files,
-    };
+    return resultFor(retryResult.files);
   }
 }
 

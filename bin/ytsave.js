@@ -233,14 +233,14 @@ async function handleDoctor() {
     `yt-dlp         : ${
       status.ytDlp.installed
         ? `${style.green("ready")} (${status.ytDlp.version}, ${status.ytDlp.source}) -> ${status.ytDlp.path}`
-        : `${style.yellow("not yet downloaded")} (will auto-install on first run)`
+        : `${style.yellow("not yet downloaded")} (installed when needed)`
     }`
   );
   console.log(
     `ffmpeg         : ${
       status.ffmpeg.installed
         ? `${style.green("ready")} (${status.ffmpeg.source}) -> ${status.ffmpeg.path}`
-        : `${style.yellow("not yet downloaded")} (will auto-install on first run)`
+        : `${style.yellow("not yet downloaded")} (installed when needed)`
     }`
   );
   console.log(
