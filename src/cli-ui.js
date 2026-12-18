@@ -83,18 +83,20 @@ function renderBar(percent, width) {
 }
 
 /**
- * Single-line terminal progress renderer for binary setup and media downloads.
+ * Terminal progress renderer for binary setup and media downloads.
  * Automatically degrades cleanly in non-TTY or `--quiet` environments.
  */
 export class ProgressReporter {
   /**
-   * @param {{quiet?: boolean, stream?: NodeJS.WriteStream}} [options]
+   * @param {{quiet?: boolean, stream?: NodeJS.WriteStream, showCancelHint?: boolean}} [options]
    */
   constructor(options = {}) {
     this.quiet = Boolean(options.quiet);
     this.stream = options.stream || process.stderr;
     this.isTTY = Boolean(this.stream.isTTY) && process.env.TERM !== "dumb";
-    this.activeLine = false;
+    const cancelKey = process.platform === "darwin" ? "Control+C" : "Ctrl+C";
+    this.cancelHint = options.showCancelHint ? `${cancelKey} to cancel` : "";
+    this.activeLines = 0;
     this.lastItem = null;
     this.lastPhase = null;
     this.lastDraw = -Infinity;
@@ -104,9 +106,10 @@ export class ProgressReporter {
   }
 
   clearLine() {
-    if (!this.isTTY || !this.activeLine) return;
-    this.stream.write("\r\x1b[2K");
-    this.activeLine = false;
+    if (!this.isTTY || !this.activeLines) return;
+    const previousRow = this.activeLines === 3 ? "\x1b[2A\r\x1b[2K" : "";
+    this.stream.write(`\r\x1b[2K${previousRow}`);
+    this.activeLines = 0;
   }
 
   writeLine(text) {
@@ -123,8 +126,11 @@ export class ProgressReporter {
     if (plain.length > cols) {
       output = truncateText(plain, cols);
     }
-    this.stream.write(`\r\x1b[2K${output}`);
-    this.activeLine = true;
+    const hint = this.cancelHint.length <= cols ? this.cancelHint : "";
+    const previousHint = this.activeLines === 3 ? "\r\x1b[2K\x1b[2A" : "";
+    const nextHint = hint ? `\n\r\x1b[2K\n\r\x1b[2K${style.dim(hint)}` : "";
+    this.stream.write(`${previousHint}\r\x1b[2K${output}${nextHint}`);
+    this.activeLines = hint ? 3 : 1;
   }
 
   /**

@@ -345,7 +345,7 @@ async function handleInfo(opts) {
 }
 
 async function handleDownload(opts) {
-  const reporter = new ProgressReporter({ quiet: opts.quiet || opts.verbose });
+  const reporter = new ProgressReporter({ quiet: opts.quiet || opts.verbose, showCancelHint: true });
   const abortController = new AbortController();
 
   const onSigInt = () => {

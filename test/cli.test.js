@@ -91,7 +91,7 @@ test("TTY progress displays playlist position and fractional blocks at narrow wi
   });
   const output = [];
   const stream = { isTTY: true, columns: 39, write: (text) => output.push(text) };
-  const reporter = new ProgressReporter({ stream });
+  const reporter = new ProgressReporter({ stream, showCancelHint: true });
   const progress = {
     phase: "downloading", percent: 51, title: "\x1b[31mSame title\x1b[0m",
     playlistIndex: 1, playlistCount: 2, downloadedBytes: 1024,
@@ -105,5 +105,14 @@ test("TTY progress displays playlist position and fractional blocks at narrow wi
   assert.match(output.join(""), /\[2\/2\] Same title/);
   assert.match(output.join(""), /█+[▏▎▍▌▋▊▉]░+\s+51%/);
   assert.match(output.join(""), /Preparing output/);
+  const cancelKey = process.platform === "darwin" ? "Control+C" : "Ctrl+C";
+  assert.ok(output.some((line) => line.includes(`\n\r\x1b[2K\n\r\x1b[2K${cancelKey} to cancel`)));
+  assert.equal(output.at(-1), "\r\x1b[2K\x1b[2A\r\x1b[2K");
+  output.length = 0;
+  stream.columns = 12;
+  reporter.onDownloadProgress(progress);
+  assert.ok(output.some((line) => line.includes("51%")));
+  assert.ok(output.every((line) => !line.includes("to cancel")));
+  reporter.done();
   assert.equal(output.at(-1), "\r\x1b[2K");
 });
