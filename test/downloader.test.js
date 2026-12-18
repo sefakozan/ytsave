@@ -39,6 +39,7 @@ test("buildYtDlpArgs injects Node JS runtime, ffmpeg location, output path, and 
     format: "mp4",
     quality: "720p",
     outputDir: "/tmp/videos",
+    tempDir: "/tmp/ytsave cache/downloads/example",
     subtitles: "tr,en",
     cookiesFromBrowser: "chrome",
     binaries: {
@@ -58,6 +59,7 @@ test("buildYtDlpArgs injects Node JS runtime, ffmpeg location, output path, and 
   assert.ok(args.includes("--no-playlist"));
   assert.ok(args.includes("-P"));
   assert.equal(args[args.indexOf("-P") + 1], "/tmp/videos");
+  assert.equal(args[args.lastIndexOf("-P") + 1], "temp:/tmp/ytsave cache/downloads/example");
   assert.ok(args.includes("--write-subs"));
   assert.equal(args[args.indexOf("--sub-langs") + 1], "tr,en");
   assert.equal(args[args.indexOf("--cookies-from-browser") + 1], "chrome");
@@ -132,6 +134,10 @@ if (args.includes("--dump-single-json")) {
 }
 const pIdx = args.indexOf("-P");
 const outDir = pIdx !== -1 ? args[pIdx + 1] : process.cwd();
+const tempPath = args[args.lastIndexOf("-P") + 1];
+if (!tempPath.startsWith("temp:") || path.relative(outDir, tempPath.slice(5)).split(path.sep)[0] !== "..") {
+  throw new Error("Expected a temporary directory outside the media output directory");
+}
 const isMp3 = args.includes("mp3");
 const ext = isMp3 ? "mp3" : "mp4";
 const outFile = path.join(outDir, "Mock Video Title." + ext);

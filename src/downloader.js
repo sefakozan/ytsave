@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import fsp from "node:fs/promises";
 import path from "node:path";
-import { ensureBinaries, updateBinaries } from "./binaries.js";
+import { ensureBinaries, getBinDir, updateBinaries } from "./binaries.js";
 import { canDownloadDirectly, DirectDownloadUnavailable, downloadDirect } from "./direct-download.js";
 import { parseMediaUrl } from "./url.js";
 
@@ -247,6 +248,7 @@ export function parsePrintedFileLine(line) {
  *   format: string,
  *   quality: string,
  *   outputDir: string,
+ *   tempDir?: string,
  *   filenameTemplate?: string,
  *   subtitles?: boolean | string,
  *   embedMetadata?: boolean,
@@ -292,6 +294,7 @@ export function buildYtDlpArgs(normalizedUrl, config) {
     : "%(title)s.%(ext)s";
 
   args.push("-P", config.outputDir, "-o", config.filenameTemplate || defaultTemplate);
+  if (config.tempDir) args.push("-P", `temp:${config.tempDir}`);
   args.push(...buildFormatArgs(config.format, config.quality));
 
   if (config.subtitles) {
@@ -548,6 +551,12 @@ async function runDownload(url, options = {}, internal = {}) {
 
   options.signal?.throwIfAborted();
 
+  // Keep retries resumable while separating partial files for different download requests.
+  const downloadKey = createHash("sha256").update(JSON.stringify([
+    outputDir, parsedUrl.url, isPlaylist, format, quality, options.filenameTemplate, options.extraArgs,
+  ])).digest("hex");
+  const tempDir = path.join(getBinDir(), "downloads", downloadKey);
+
   const binaries = await ensureBinaries({
     ytDlpPath: options.ytDlpPath,
     ffmpegPath: options.ffmpegPath,
@@ -563,6 +572,7 @@ async function runDownload(url, options = {}, internal = {}) {
       format,
       quality,
       outputDir,
+      tempDir,
       filenameTemplate: options.filenameTemplate,
       subtitles: options.subtitles,
       embedMetadata: options.embedMetadata,

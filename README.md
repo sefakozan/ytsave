@@ -58,6 +58,8 @@ Run `ytsave --help` for commands and examples. Use `ytsave --version` to check w
 
 The terminal bar shows the current file's percentage, downloaded size, speed, and time remaining when available. Playlists show the item number, such as `[2/8]`. Use `--quiet` to suppress progress and the download summary.
 
+For standard downloads handled by yt-dlp, partial media and resume data are stored in ytsave's cache. Completed files go to the output folder. Retry with the same command to reuse a partial download when yt-dlp can resume it.
+
 ### Interactive Wizard
 
 Run `ytsave` with no arguments to launch the step-by-step wizard (URL, format, resolution, and output folder):
