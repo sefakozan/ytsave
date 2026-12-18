@@ -3,7 +3,8 @@
 Try ytsave with Node.js 18 or newer.
 
 ```bash
-npx ytsave@3.1.2 "https://youtu.be/YE7VzlLtp-4"
+npm install -g ytsave@3.1.2
+ytsave "https://youtu.be/YE7VzlLtp-4"
 ```
 
 - npm installation skips media-tool downloads. Supported single-video MP4 and M4A streams download directly in Node.js.

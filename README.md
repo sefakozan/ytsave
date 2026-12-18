@@ -7,10 +7,11 @@
 Download YouTube videos, playlists, and MP3 audio from your terminal. Requires Node.js 18 or newer.
 
 ```bash
-npx ytsave "https://youtu.be/YE7VzlLtp-4"
+npm install -g ytsave
+ytsave "https://youtu.be/YE7VzlLtp-4"
 ```
 
-This saves an MP4 in the current folder. Add `-f mp3` for audio or `-o ./videos` to choose a folder. Pass a playlist URL to download the playlist, or run `npx ytsave` for guided setup.
+Install once, then use `ytsave` for every download. The example saves an MP4 in the current folder. Add `-f mp3` for audio or `-o ./videos` to choose a folder. Pass a playlist URL to download the playlist, or run `ytsave` for guided setup.
 
 ![ytsave download progress in macOS Terminal](./docs/cli-demo.png)
 
@@ -27,24 +28,6 @@ npm installs the CLI without downloading media tools. Supported single-video MP4
 - **High-quality video & audio:** Supports `mp4`, `webm`, `mkv`, `mp3`, `m4a`, `wav`, `flac`, and `opus` with selectable resolutions (`best`, `2160p` / `4k`, `1440p`, `1080p`, `720p`, `480p`, `360p`).
 - **Smart playlist handling:** Distinguishes single video links carrying a `list=` parameter from full playlist URLs.
 - **Typed Node.js API:** Returns structured file paths and metadata, supports `onProgress` callbacks, `AbortSignal` cancellation, `getVideoInfo()`, and ships full TypeScript definitions (`index.d.ts`) with zero npm dependencies.
-
----
-
-## Quick Start
-
-### Install Globally (CLI)
-
-```bash
-npm install -g ytsave
-```
-
-### Install Locally (Library)
-
-```bash
-npm install ytsave
-```
-
-> Requires **Node.js 18** or newer.
 
 ---
 
@@ -115,6 +98,10 @@ ytsave doctor
 ---
 
 ## Library Usage
+
+```bash
+npm install ytsave
+```
 
 ```js
 import {
