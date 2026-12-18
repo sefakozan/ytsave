@@ -4,7 +4,19 @@
 
 # ytsave
 
-Zero-setup YouTube video and playlist downloader for Node.js. Works out of the box as an **interactive CLI** and as a **typed programmatic library** — no manual Python, `yt-dlp`, `ffmpeg`, or external JavaScript runtime installation required.
+Download YouTube videos, playlists, and MP3 audio from your terminal. Requires Node.js 18 or newer.
+
+```bash
+npx ytsave "https://youtu.be/YE7VzlLtp-4"
+```
+
+This saves an MP4 in the current folder. Add `-f mp3` for audio or `-o ./videos` to choose a folder. Pass a playlist URL to download the playlist, or run `npx ytsave` for guided setup.
+
+![ytsave terminal demo showing progress and the saved MP4 path](https://raw.githubusercontent.com/sefakozan/ytsave/main/docs/cli-demo.gif)
+
+*The terminal demo uses a local sample stream.*
+
+npm installs the CLI without downloading media tools. Supported single-video MP4 and M4A streams download directly in Node.js. MP3 conversion, playlists, and videos that need audio and video merged use tools that ytsave prepares on demand.
 
 ---
 
@@ -21,18 +33,6 @@ Zero-setup YouTube video and playlist downloader for Node.js. Works out of the b
 ---
 
 ## Quick Start
-
-### Run Instantly (No Installation)
-
-```bash
-npx ytsave
-```
-
-Or pass a URL directly:
-
-```bash
-npx ytsave "https://www.youtube.com/watch?v=jNQXAC9IVRw"
-```
 
 ### Install Globally (CLI)
 
@@ -51,6 +51,12 @@ npm install ytsave
 ---
 
 ## CLI Usage
+
+Run `ytsave --help` for commands and examples. Use `ytsave --version` to check which release your shell is running. If it shows the old help screen, run `type -a ytsave` to check for multiple installations. Update with `npm install -g ytsave@latest`, then open a new terminal or run `rehash` in zsh.
+
+### Download Progress
+
+The terminal bar shows the current file's percentage, downloaded size, speed, and time remaining when available. Playlists show the item number, such as `[2/8]`. Use `--quiet` to suppress progress and the download summary.
 
 ### Interactive Wizard
 
