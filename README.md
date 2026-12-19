@@ -1,31 +1,33 @@
 <p align="right">
-<a href="https://www.npmjs.com/package/ytsave"><img src="https://nodei.co/npm/ytsave.svg?data=d"></a>
+<a href="https://www.npmjs.com/package/ytsave"><img src="https://nodei.co/npm/ytsave.svg?data=d" alt="ytsave on npm"></a>
 </p>
 
-# ytsave
+# ytsave — YouTube Video Downloader for Node.js
 
-Download YouTube videos, playlists, and MP3 audio from your terminal. Requires Node.js 18 or newer.
+Download YouTube videos and playlists from the terminal or from a Node.js application. Save videos as MP4 or extract audio as MP3 or M4A. ytsave includes an interactive CLI and a JavaScript API with TypeScript definitions.
+
+## Quick Start
+
+Requires Node.js 18 or later.
 
 ```bash
 npm install -g ytsave
 ytsave "https://youtu.be/YE7VzlLtp-4"
 ```
 
-Install once, then use `ytsave` for every download. The example saves an MP4 in the current folder. Add `-f mp3` for audio or `-o ./videos` to choose a folder. Pass a playlist URL to download the playlist, or run `ytsave` for guided setup.
+The example saves an MP4 in the current directory. Run `ytsave` without arguments to enter a URL and choose the format, quality, and output folder interactively.
 
-![ytsave download progress in macOS Terminal](./docs/cli-demo.png)
-
-npm installs the CLI without downloading media tools. Supported single-video MP4 and M4A streams download directly in Node.js. MP3 conversion, playlists, and videos that need audio and video merged use tools that ytsave prepares on demand.
+![ytsave showing the progress of a YouTube video download in macOS Terminal](./docs/cli-demo.png)
 
 ---
 
 ## Key Capabilities
 
 - **Binary-free installation:** npm installation needs only Node.js. Standard single-video MP4 and M4A downloads use Node.js when YouTube offers a suitable ready-to-download stream.
-- **Binaries on demand:** MP3 conversion, streams requiring audio/video merging, playlists, other formats, advanced yt-dlp options, and YouTube access or extraction failures use the existing binary path. Verified `yt-dlp` and `ffmpeg` / `ffprobe` builds are provisioned when needed.
-- **No Python or Deno required:** Standalone binaries bundle their own runtime, and `ytsave` automatically wires Node.js to solve YouTube JS challenges.
+- **Binaries on demand:** ytsave prepares verified `yt-dlp` and FFmpeg builds when needed for tasks such as playlist downloads, MP3 conversion, or merging video and audio.
+- **No Python or Deno required:** Node.js is the only runtime you need to install.
 - **Interactive CLI wizard:** Run `ytsave` without arguments for a guided, beginner-friendly prompt flow.
-- **High-quality video & audio:** Supports `mp4`, `webm`, `mkv`, `mp3`, `m4a`, `wav`, `flac`, and `opus` with selectable resolutions (`best`, `2160p` / `4k`, `1440p`, `1080p`, `720p`, `480p`, `360p`).
+- **Video and audio formats:** Supports `mp4`, `webm`, `mkv`, `mp3`, `m4a`, `wav`, `flac`, and `opus` with selectable video resolutions (`best`, `2160p` / `4k`, `1440p`, `1080p`, `720p`, `480p`, `360p`).
 - **Smart playlist handling:** Distinguishes single video links carrying a `list=` parameter from full playlist URLs.
 - **Typed Node.js API:** Returns structured file paths and metadata, supports `onProgress` callbacks, `AbortSignal` cancellation, `getVideoInfo()`, and ships full TypeScript definitions (`index.d.ts`) with zero npm dependencies.
 
@@ -33,7 +35,33 @@ npm installs the CLI without downloading media tools. Supported single-video MP4
 
 ## CLI Usage
 
-Run `ytsave --help` for commands and examples. Use `ytsave --version` to check which release your shell is running. If it shows the old help screen, run `type -a ytsave` to check for multiple installations. Update with `npm install -g ytsave@latest`, then open a new terminal or run `rehash` in zsh.
+Run `ytsave --help` for the full command reference.
+
+### Download a YouTube Video as MP4
+
+Request 1080p and save the video in the `./videos` folder.
+
+```bash
+ytsave "https://youtu.be/YE7VzlLtp-4" -f mp4 -q 1080p -o ./videos
+```
+
+### Extract MP3 Audio from a YouTube Video
+
+Use `-f mp3` to save audio, or choose `-f m4a` for M4A output.
+
+```bash
+ytsave "https://youtu.be/YE7VzlLtp-4" -f mp3 -o ./music
+```
+
+### Download a YouTube Playlist
+
+Pass a playlist URL to download the entire playlist. Use `--playlist-items` to select specific videos, or `-f mp3` to save the playlist as audio. Replace `PLAYLIST_ID` with the ID from your playlist URL.
+
+```bash
+ytsave "https://www.youtube.com/playlist?list=PLAYLIST_ID" -o ./videos
+ytsave "https://www.youtube.com/playlist?list=PLAYLIST_ID" --playlist-items 1-5 -o ./videos
+ytsave "https://www.youtube.com/playlist?list=PLAYLIST_ID" -f mp3 -o ./music
+```
 
 ### Download Progress
 
@@ -52,20 +80,8 @@ ytsave
 ### Direct Commands
 
 ```bash
-# Download best-quality MP4 to current directory
-ytsave "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
-
-# Download 1080p MP4 into ./videos
-ytsave "https://www.youtube.com/watch?v=dQw4w9WgXcQ" -f mp4 -q 1080p -o ./videos
-
-# Extract MP3 audio from a playlist into ./music
-ytsave "https://www.youtube.com/playlist?list=PL123456789" -f mp3 -o ./music
-
-# Download specific items from a playlist
-ytsave "https://www.youtube.com/playlist?list=PL123456789" --playlist-items 1-5 -o ./videos
-
 # Inspect video or playlist metadata without downloading
-ytsave info "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+ytsave info "https://youtu.be/YE7VzlLtp-4"
 
 # Update managed yt-dlp binary to the latest release
 ytsave update
@@ -73,6 +89,8 @@ ytsave update
 # Check binary paths and environment diagnostics
 ytsave doctor
 ```
+
+Use `ytsave --version` to check which release your shell is running. If it shows an older release, run `type -a ytsave` to check for multiple installations. Update with `npm install -g ytsave@latest`, then open a new terminal or run `rehash` in zsh.
 
 ### CLI Options
 
@@ -98,6 +116,8 @@ ytsave doctor
 ---
 
 ## Library Usage
+
+Install ytsave as a Node.js library to download YouTube videos and playlists or retrieve their metadata in your application. The package includes TypeScript definitions.
 
 ```bash
 npm install ytsave
