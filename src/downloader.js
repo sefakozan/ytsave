@@ -394,25 +394,55 @@ export function buildYtDlpArgs(normalizedUrl, config) {
 
 /**
  * Clean up verbose `yt-dlp` error output and append a concise, actionable `ytsave` hint
- * when YouTube demands browser session verification.
+ * for YouTube bot verification and OS-specific browser cookie access restrictions.
  * @param {string} rawMessage
  * @param {string} [targetUrl]
+ * @param {NodeJS.Platform} [platform]
  * @returns {string}
  */
-export function formatYtDlpError(rawMessage, targetUrl) {
+export function formatYtDlpError(rawMessage, targetUrl, platform = process.platform) {
   if (!rawMessage) return "";
+
   if (/sign in to confirm you['’]re not a bot/i.test(rawMessage)) {
+    const recommendedBrowser = platform === "win32" ? "firefox" : "chrome";
     const browsers =
-      process.platform === "darwin"
-        ? "chrome, safari, brave, firefox, edge"
-        : "chrome, edge, brave, firefox";
+      platform === "darwin"
+        ? "chrome, safari, firefox, brave, edge"
+        : "firefox, chrome, edge, brave";
     const sampleUrl = targetUrl || "<url>";
     return [
       "YouTube requested sign-in verification (\"Sign in to confirm you're not a bot\").",
-      `Pass your browser session with: ytsave "${sampleUrl}" --cookies-from-browser chrome`,
-      `(Supported browsers: ${browsers})`,
+      "- If VPN or Cloudflare WARP is enabled, turning it off usually fixes this immediately.",
+      `- Or use your browser session: ytsave "${sampleUrl}" --cookies-from-browser ${recommendedBrowser}`,
+      `  (Supported browsers: ${browsers} — or pass --cookies cookies.txt)`,
     ].join("\n");
   }
+
+  if (
+    platform === "darwin" &&
+    /could not find .* cookies database|operation not permitted/i.test(rawMessage)
+  ) {
+    return [
+      rawMessage,
+      "macOS blocked terminal access to browser cookies.",
+      "- Enable your terminal app in System Settings -> Privacy & Security -> Full Disk Access, then restart the terminal.",
+      "- Or export a cookies file from your browser and pass: --cookies cookies.txt",
+    ].join("\n");
+  }
+
+  if (
+    platform === "win32" &&
+    /failed to decrypt with dpapi|could not copy .* cookie database|permission denied.*cookies|could not find .* cookies database/i.test(
+      rawMessage
+    )
+  ) {
+    return [
+      rawMessage,
+      "Windows restricted access to Chromium browser cookies (file lock / App-Bound Encryption).",
+      "- Use Firefox instead (--cookies-from-browser firefox), close Chrome/Edge completely before running, or pass: --cookies cookies.txt",
+    ].join("\n");
+  }
+
   return rawMessage;
 }
 

@@ -43,13 +43,32 @@ test("buildFormatArgs constructs audio and video selectors accurately", () => {
   assert.equal(canDownloadDirectly(parsed, "mp4", false, { quality: "4k" }), false);
   assert.equal(canDownloadDirectly(parsed, "mp4", false, { quality: "720p" }), true);
 
-  // Bot verification errors display an actionable ytsave --cookies-from-browser hint
+  // Bot verification errors display an actionable VPN + --cookies-from-browser hint
   const formatted = formatYtDlpError(
     "[youtube] zBfohEuQsdw: Sign in to confirm you’re not a bot. This helps protect our community.",
-    "https://www.youtube.com/watch?v=zBfohEuQsdw"
+    "https://www.youtube.com/watch?v=zBfohEuQsdw",
+    "darwin"
   );
+  assert.match(formatted, /VPN or Cloudflare WARP/);
   assert.match(formatted, /--cookies-from-browser chrome/);
   assert.doesNotMatch(formatted, /github\.com\/yt-dlp\/yt-dlp\/wiki/);
+
+  // macOS and Windows cookie access errors show OS-specific remediation tips
+  const macCookieErr = formatYtDlpError(
+    'could not find chrome cookies database in "/Users/test/Library/Application Support/Google/Chrome"',
+    undefined,
+    "darwin"
+  );
+  assert.match(macCookieErr, /Full Disk Access/);
+  assert.match(macCookieErr, /--cookies cookies\.txt/);
+
+  const winCookieErr = formatYtDlpError(
+    "Failed to decrypt with DPAPI",
+    undefined,
+    "win32"
+  );
+  assert.match(winCookieErr, /--cookies-from-browser firefox/);
+  assert.match(winCookieErr, /--cookies cookies\.txt/);
 });
 
 test("buildYtDlpArgs injects resume flags, Node JS runtime, ffmpeg location, output path, and playlist flags", () => {

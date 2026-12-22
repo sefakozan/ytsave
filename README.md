@@ -108,15 +108,24 @@ ytsave doctor                                # Sistem ve araç durumunu kontrol 
 
 ## Sorun Giderme
 
-**`Sign in to confirm you’re not a bot` hatası:**
+### 1. `Sign in to confirm you’re not a bot` hatası
 
-YouTube; aynı IP adresinden peş peşe yoğun indirme yapıldığında, VPN kullanıldığında veya ortak Wi-Fi ağlarında geçici olarak oturum doğrulaması isteyebilir. Bu durumda tarayıcınızdaki açık YouTube oturumunuzu kullanarak indirmeye devam edebilirsiniz:
+YouTube; VPN / Cloudflare WARP açıkken, ortak ağlarda veya aynı IP'den peş peşe yoğun indirme yapıldığında geçici olarak oturum doğrulaması isteyebilir:
 
-```bash
-ytsave "https://youtu.be/YE7VzlLtp-4" -q 1080p --cookies-from-browser chrome
-```
+- **VPN veya Cloudflare WARP açıksa kapatın:** Çoğu durumda ek hiçbir parametreye gerek kalmadan indirme doğrudan çalışır.
+- **Tarayıcı oturumunuzu kullanın:**
+  ```bash
+  ytsave "https://youtu.be/YE7VzlLtp-4" -q 1080p --cookies-from-browser chrome
+  ```
+  *(Tarayıcınıza göre `chrome`, `safari`, `firefox`, `brave` veya `edge` yazabilirsiniz. Kalıcı tanımlamak için `export YTSAVE_COOKIES_FROM_BROWSER=chrome` ortam değişkenini kullanabilirsiniz.)*
 
-*(Tarayıcınıza göre `chrome`, `safari`, `brave`, `firefox` veya `edge` yazabilirsiniz. Her seferinde yazmamak için `export YTSAVE_COOKIES_FROM_BROWSER=chrome` ortam değişkenini tanımlayabilirsiniz.)*
+### 2. Tarayıcı çerezi okuma izinleri (macOS ve Windows)
+
+`--cookies-from-browser` kullanırken işletim sistemi kaynaklı bir hata alırsanız:
+
+- **macOS (`could not find ... cookies database`):** macOS gizlilik koruması Terminal'in tarayıcı verilerini okumasını engeller. **Sistem Ayarları → Gizlilik ve Güvenlik → Tam Disk Erişimi (Full Disk Access)** menüsünden kullandığınız terminal uygulamasını aktif edip terminali yeniden başlatın.
+- **Windows (`Permission denied` / `Failed to decrypt with DPAPI`):** Windows'ta Chrome ve Edge açıkken çerez veritabanını kilitler ve App-Bound Encryption kullanır. `--cookies-from-browser firefox` tercih edin veya Chrome/Edge'i tamamen kapatıp tekrar deneyin.
+- **Alternatif (her iki sistemde izin gerektirmeden):** Tarayıcınızdan `cookies.txt` (Netscape formatı) dışa aktarıp `--cookies cookies.txt` parametresiyle çalıştırın.
 
 ---
 
