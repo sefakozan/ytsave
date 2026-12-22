@@ -106,6 +106,20 @@ ytsave doctor                                # Sistem ve araç durumunu kontrol 
 
 ---
 
+## Sorun Giderme
+
+**`Sign in to confirm you’re not a bot` hatası:**
+
+YouTube; aynı IP adresinden peş peşe yoğun indirme yapıldığında, VPN kullanıldığında veya ortak Wi-Fi ağlarında geçici olarak oturum doğrulaması isteyebilir. Bu durumda tarayıcınızdaki açık YouTube oturumunuzu kullanarak indirmeye devam edebilirsiniz:
+
+```bash
+ytsave "https://youtu.be/YE7VzlLtp-4" -q 1080p --cookies-from-browser chrome
+```
+
+*(Tarayıcınıza göre `chrome`, `safari`, `brave`, `firefox` veya `edge` yazabilirsiniz. Her seferinde yazmamak için `export YTSAVE_COOKIES_FROM_BROWSER=chrome` ortam değişkenini tanımlayabilirsiniz.)*
+
+---
+
 ## Node.js ve TypeScript API
 
 `ytsave`'i kendi JavaScript veya TypeScript projelerinizde kütüphane olarak kullanabilirsiniz (bağımlılık içermez, yerleşik `.d.ts` tip tanımlarıyla gelir):

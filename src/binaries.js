@@ -31,9 +31,9 @@ export function getPackageVersion() {
   try {
     const pkgPath = path.resolve(__dirname, "..", "package.json");
     const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
-    cachedPackageVersion = pkg.version || "3.2.1";
+    cachedPackageVersion = pkg.version || "3.2.2";
   } catch {
-    cachedPackageVersion = "3.2.1";
+    cachedPackageVersion = "3.2.2";
   }
   return cachedPackageVersion;
 }

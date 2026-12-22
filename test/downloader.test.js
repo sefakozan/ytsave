@@ -9,10 +9,13 @@ import {
   downloadPlaylist,
   downloadVideo,
   executeYtDlp,
+  formatYtDlpError,
   getVideoInfo,
   parsePrintedFileLine,
   parseProgressLine,
 } from "../src/downloader.js";
+import { canDownloadDirectly } from "../src/direct-download.js";
+import { parseMediaUrl } from "../src/url.js";
 import { PauseController } from "../src/index.js";
 
 test("buildFormatArgs constructs audio and video selectors accurately", () => {
@@ -33,6 +36,20 @@ test("buildFormatArgs constructs audio and video selectors accurately", () => {
 
   const mp44k = buildFormatArgs("mp4", "4k");
   assert.ok(mp44k.some((a) => a.includes("height<=2160")));
+
+  // >=1080p MP4 skips redundant direct-stream watch probing and goes straight to yt-dlp
+  const parsed = parseMediaUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+  assert.equal(canDownloadDirectly(parsed, "mp4", false, { quality: "1080p" }), false);
+  assert.equal(canDownloadDirectly(parsed, "mp4", false, { quality: "4k" }), false);
+  assert.equal(canDownloadDirectly(parsed, "mp4", false, { quality: "720p" }), true);
+
+  // Bot verification errors display an actionable ytsave --cookies-from-browser hint
+  const formatted = formatYtDlpError(
+    "[youtube] zBfohEuQsdw: Sign in to confirm you’re not a bot. This helps protect our community.",
+    "https://www.youtube.com/watch?v=zBfohEuQsdw"
+  );
+  assert.match(formatted, /--cookies-from-browser chrome/);
+  assert.doesNotMatch(formatted, /github\.com\/yt-dlp\/yt-dlp\/wiki/);
 });
 
 test("buildYtDlpArgs injects resume flags, Node JS runtime, ffmpeg location, output path, and playlist flags", () => {

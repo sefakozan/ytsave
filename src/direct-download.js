@@ -7,7 +7,15 @@ export class DirectDownloadUnavailable extends Error {}
 const PARTIAL_FILE = "direct.part";
 const PARTIAL_META = "direct.json";
 
+const HIGH_RES_MERGE_QUALITIES = new Set(["1080p", "1440p", "2k", "2160p", "4k"]);
+
 export function canDownloadDirectly(media, format, playlist, options) {
+  const quality = String(options.quality || "best").trim().toLowerCase();
+  // YouTube serves >=1080p MP4 exclusively as separate video+audio tracks; go straight to yt-dlp
+  // instead of making a redundant unauthenticated watch-page request first.
+  if (format === "mp4" && HIGH_RES_MERGE_QUALITIES.has(quality)) {
+    return false;
+  }
   return (
     media.isYouTube &&
     /^[\w-]{11}$/.test(media.videoId || "") &&
@@ -18,6 +26,7 @@ export function canDownloadDirectly(media, format, playlist, options) {
     !options.embedMetadata &&
     !options.embedThumbnail &&
     !options.cookiesFromBrowser &&
+    !process.env.YTSAVE_COOKIES_FROM_BROWSER &&
     !options.cookiesFile &&
     !options.proxy &&
     !options.ytDlpPath &&

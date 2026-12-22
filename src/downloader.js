@@ -343,8 +343,10 @@ export function buildYtDlpArgs(normalizedUrl, config) {
     args.push("--embed-thumbnail");
   }
 
-  if (config.cookiesFromBrowser) {
-    args.push("--cookies-from-browser", config.cookiesFromBrowser);
+  const cookiesFromBrowser =
+    config.cookiesFromBrowser || process.env.YTSAVE_COOKIES_FROM_BROWSER;
+  if (cookiesFromBrowser) {
+    args.push("--cookies-from-browser", cookiesFromBrowser);
   }
 
   if (config.cookiesFile) {
@@ -388,6 +390,30 @@ export function buildYtDlpArgs(normalizedUrl, config) {
 
   args.push("--", normalizedUrl);
   return args;
+}
+
+/**
+ * Clean up verbose `yt-dlp` error output and append a concise, actionable `ytsave` hint
+ * when YouTube demands browser session verification.
+ * @param {string} rawMessage
+ * @param {string} [targetUrl]
+ * @returns {string}
+ */
+export function formatYtDlpError(rawMessage, targetUrl) {
+  if (!rawMessage) return "";
+  if (/sign in to confirm you['’]re not a bot/i.test(rawMessage)) {
+    const browsers =
+      process.platform === "darwin"
+        ? "chrome, safari, brave, firefox, edge"
+        : "chrome, edge, brave, firefox";
+    const sampleUrl = targetUrl || "<url>";
+    return [
+      "YouTube requested sign-in verification (\"Sign in to confirm you're not a bot\").",
+      `Pass your browser session with: ytsave "${sampleUrl}" --cookies-from-browser chrome`,
+      `(Supported browsers: ${browsers})`,
+    ].join("\n");
+  }
+  return rawMessage;
 }
 
 /**
@@ -700,7 +726,7 @@ export async function executeYtDlp(ytDlpPath, args, options = {}) {
       return { files };
     }
 
-    const detail = errorLines.slice(-4).join(" | ");
+    const detail = formatYtDlpError(errorLines.slice(-4).join(" | "), options.targetUrl);
     throw new Error(
       detail ||
         `yt-dlp exited with code ${attemptResult.code}${
@@ -783,8 +809,18 @@ async function runDownload(url, options = {}, internal = {}) {
     onSetupProgress: options.onSetupProgress,
   });
 
+  // Strip YouTube Radio/Mix query clutter (`&list=RD...&start_radio=1`) for single-video downloads
+  // so yt-dlp hits only the single video endpoint instead of playlist/mix tabs.
+  const effectiveYtDlpUrl =
+    !isPlaylist &&
+    parsedUrl.isYouTube &&
+    parsedUrl.hasListParam &&
+    /^[\w-]{11}$/.test(parsedUrl.videoId || "")
+      ? `https://www.youtube.com/watch?v=${parsedUrl.videoId}`
+      : parsedUrl.url;
+
   const buildArgsFor = (binInfo) =>
-    buildYtDlpArgs(parsedUrl.url, {
+    buildYtDlpArgs(effectiveYtDlpUrl, {
       playlist: isPlaylist,
       format,
       quality,
@@ -809,6 +845,7 @@ async function runDownload(url, options = {}, internal = {}) {
     cwd: outputDir,
     playlist: isPlaylist,
     rawOutput: options.verbose || options.rawOutput,
+    targetUrl: effectiveYtDlpUrl,
     signal: options.signal,
     pauseController: options.pauseController,
     onProgress: options.onProgress,
@@ -929,8 +966,10 @@ export async function getVideoInfo(url, options = {}) {
     args.push("--no-playlist");
   }
 
-  if (options.cookiesFromBrowser) {
-    args.push("--cookies-from-browser", options.cookiesFromBrowser);
+  const cookiesFromBrowser =
+    options.cookiesFromBrowser || process.env.YTSAVE_COOKIES_FROM_BROWSER;
+  if (cookiesFromBrowser) {
+    args.push("--cookies-from-browser", cookiesFromBrowser);
   }
   if (options.cookiesFile) {
     args.push("--cookies", path.resolve(process.cwd(), options.cookiesFile));
@@ -939,7 +978,15 @@ export async function getVideoInfo(url, options = {}) {
     args.push("--proxy", options.proxy);
   }
 
-  args.push("--", parsedUrl.url);
+  const effectiveInfoUrl =
+    !isPlaylist &&
+    parsedUrl.isYouTube &&
+    parsedUrl.hasListParam &&
+    /^[\w-]{11}$/.test(parsedUrl.videoId || "")
+      ? `https://www.youtube.com/watch?v=${parsedUrl.videoId}`
+      : parsedUrl.url;
+
+  args.push("--", effectiveInfoUrl);
 
   const resolved = resolveSpawnCommand(binaries.ytDlpPath, args);
   const useGroup = process.platform !== "win32";
@@ -981,10 +1028,13 @@ export async function getVideoInfo(url, options = {}) {
         return;
       }
       if (code !== 0) {
-        const msg = Buffer.concat(stderrChunks)
-          .toString("utf8")
-          .trim()
-          .replace(/^ERROR:\s*/i, "");
+        const msg = formatYtDlpError(
+          Buffer.concat(stderrChunks)
+            .toString("utf8")
+            .trim()
+            .replace(/^ERROR:\s*/i, ""),
+          effectiveInfoUrl
+        );
         reject(new Error(msg || `yt-dlp exited with code ${code}`));
         return;
       }
