@@ -1,30 +1,32 @@
 <p align="right">
-<a href="https://www.npmjs.com/package/ytsave"><img src="https://nodei.co/npm/ytsave.svg?data=d" alt="npm üzerinde ytsave"></a>
+<a href="https://www.npmjs.com/package/ytsave"><img src="https://nodei.co/npm/ytsave.svg?data=d" alt="ytsave on npm"></a>
 </p>
 
 # ytsave
 
-YouTube video, çalma listesi ve ses dosyalarını (`MP4`, `MP3`, `M4A` ve daha fazlası) doğrudan terminalden veya Node.js uygulamanızdan indirin. **macOS**, **Windows** ve **Linux** üzerinde doğrudan çalışır — hiçbir bağımlılık içermez.
+**English** · [Türkçe](https://github.com/sefakozan/ytsave/blob/main/README.tr.md)
 
-![macOS Terminal üzerinde ytsave indirme ekranı](./docs/cli-demo.png)
+Download YouTube videos, playlists, and audio (`MP4`, `MP3`, `M4A`, and more) straight from your terminal or Node.js app. Works out of the box on **macOS**, **Windows**, and **Linux** with no extra setup.
 
-## Kurulum
+![ytsave showing the progress of a YouTube video download in macOS Terminal](./docs/cli-demo.png)
 
-**Node.js 18** veya üzeri gerekir.
+## Install
+
+Requires **Node.js 18** or newer.
 
 ```bash
 npm install -g ytsave
 ```
 
-## Hızlı Başlangıç
+## Quick Start
 
-**Etkileşimli mod (en kolayı):** Argüman vermeden `ytsave` çalıştırın; bağlantıyı yapıştırıp format, kalite ve kayıt klasörünü adım adım seçin.
+**Interactive mode (easiest):** Run `ytsave` with no arguments and follow the prompts to paste a link and pick the format, quality, and output folder.
 
 ```bash
 ytsave
 ```
 
-**Tek komutla indirme:** Video veya çalma listesi bağlantısını doğrudan verin.
+**Single command:** Pass any video or playlist link directly.
 
 ```bash
 ytsave "https://youtu.be/YE7VzlLtp-4"
@@ -32,106 +34,106 @@ ytsave "https://youtu.be/YE7VzlLtp-4"
 
 ---
 
-## Kullanım Örnekleri
+## Usage Examples
 
-**Belirli kalitede MP4 video indirme (`1080p`, `4k`, `720p`, `best`):**
+**Save an MP4 video in a specific quality (`1080p`, `4k`, `720p`, `best`):**
 
 ```bash
-ytsave "https://youtu.be/YE7VzlLtp-4" -q 1080p -o ./videolar
+ytsave "https://youtu.be/YE7VzlLtp-4" -q 1080p -o ./videos
 ```
 
-**MP3 veya M4A ses olarak indirme:**
+**Extract MP3 or M4A audio:**
 
 ```bash
-ytsave "https://youtu.be/YE7VzlLtp-4" -f mp3 -o ./muzik
-ytsave "https://youtu.be/YE7VzlLtp-4" -f m4a -o ./muzik
+ytsave "https://youtu.be/YE7VzlLtp-4" -f mp3 -o ./music
+ytsave "https://youtu.be/YE7VzlLtp-4" -f m4a -o ./music
 ```
 
-**Çalma listesi indirme (tamamı veya seçili aralık):**
+**Download a playlist (full list or selected range):**
 
 ```bash
-ytsave "https://www.youtube.com/playlist?list=PLAYLIST_ID" -o ./videolar
-ytsave "https://www.youtube.com/playlist?list=PLAYLIST_ID" --playlist-items 1-5 -f mp3 -o ./muzik
+ytsave "https://www.youtube.com/playlist?list=PLAYLIST_ID" -o ./videos
+ytsave "https://www.youtube.com/playlist?list=PLAYLIST_ID" --playlist-items 1-5 -f mp3 -o ./music
 ```
 
-**Altyazı, medya etiketi ve kapak görseli ekleme:**
+**Include subtitles, metadata tags, and cover art:**
 
 ```bash
-ytsave "https://youtu.be/YE7VzlLtp-4" --subtitles tr,en --embed-metadata --embed-thumbnail
+ytsave "https://youtu.be/YE7VzlLtp-4" --subtitles en,tr --embed-metadata --embed-thumbnail
 ```
 
 ---
 
-## Duraklatma, Başlatma ve Kaldığı Yerden Devam Etme
+## Pause, Resume & Continue Downloads
 
-Terminalde indirme devam ederken:
+While a download is running in the terminal:
 
-- **`Space`** — İndirmeyi duraklatır. Tekrar **`Space`** tuşuna bastığınızda kaldığı yerden devam eder.
-- **`Ctrl+C`** (macOS'te **`Control+C`**) — İndirmeyi iptal eder.
+- **`Space`** — Pause the download. Press **`Space`** again to resume immediately.
+- **`Ctrl+C`** (**`Control+C`** on macOS) — Cancel the download.
 
-**İptal edilen indirmeyi sürdürme:** İndirilen kısım otomatik olarak kaydedilir. Aynı içeriği **aynı formatla** tekrar indirdiğinizde baştan başlamaz, kaldığı yerden kalan kısmı tamamlar.
+**Continue a cancelled download:** Partial progress is saved automatically. Run the download again with the **same format** and `ytsave` continues from where it left off instead of starting over.
 
 ---
 
-## Komut Satırı Seçenekleri
+## CLI Options
 
-| Seçenek | Açıklama | Varsayılan |
+| Option | Description | Default |
 | --- | --- | --- |
-| `-f, --format <fmt>` | Çıktı formatı (`mp4`, `webm`, `mkv`, `mp3`, `m4a`, `wav`, `flac`, `opus`) | `mp4` |
-| `-q, --quality <q>` | Kalite (`best`, `4k` / `2160p`, `1440p`, `1080p`, `720p`, `480p`, `360p`, `320k`, `worst`) | `best` |
-| `-o, --output <dir>` | Dosyaların kaydedileceği klasör | `.` |
-| `--playlist` | Bağlantıda `list=` varsa tüm çalma listesini indir | `false` |
-| `--no-playlist` | Yalnızca tek videoyu indir | — |
-| `--playlist-items <aralık>` | Belirli videoları seç (örn. `1-5` veya `1,3,7`) | — |
-| `--subtitles [diller]` | Altyazıları indir (örn. `tr,en`) | `en.*,tr.*` |
-| `--embed-metadata` | Başlık/sanatçı bilgilerini dosyaya göm | `false` |
-| `--embed-thumbnail` | Video küçük resmini kapak görseli olarak göm | `false` |
-| `--cookies-from-browser <ad>` | Tarayıcı oturumunu kullan (`chrome`, `firefox`, `safari`, `edge`, `brave`) | — |
-| `--cookies <dosya>` | Netscape formatında `cookies.txt` dosya yolu | — |
-| `--proxy <url>` | HTTP/HTTPS/SOCKS proxy adresi | — |
-| `--quiet` | İlerleme çıktısını gizle | `false` |
-| `--verbose` | Ham `yt-dlp` çıktısını göster | `false` |
-| `-v, --version` | Kurulu sürümü göster | — |
-| `-h, --help` | Yardım ekranını göster | — |
+| `-f, --format <fmt>` | Output format (`mp4`, `webm`, `mkv`, `mp3`, `m4a`, `wav`, `flac`, `opus`) | `mp4` |
+| `-q, --quality <q>` | Quality (`best`, `4k` / `2160p`, `1440p`, `1080p`, `720p`, `480p`, `360p`, `320k`, `worst`) | `best` |
+| `-o, --output <dir>` | Folder to save downloaded files | `.` |
+| `--playlist` | Download the full playlist when a link includes `list=` | `false` |
+| `--no-playlist` | Download only the single video | — |
+| `--playlist-items <range>` | Select specific playlist items (e.g. `1-5` or `1,3,7`) | — |
+| `--subtitles [langs]` | Download subtitles (e.g. `en,tr`) | `en.*,tr.*` |
+| `--embed-metadata` | Embed title/artist metadata into the file | `false` |
+| `--embed-thumbnail` | Embed video thumbnail as cover art | `false` |
+| `--cookies-from-browser <name>` | Use browser session (`chrome`, `firefox`, `safari`, `edge`, `brave`) | — |
+| `--cookies <file>` | Path to a Netscape `cookies.txt` file | — |
+| `--proxy <url>` | HTTP/HTTPS/SOCKS proxy URL | — |
+| `--quiet` | Hide progress output | `false` |
+| `--verbose` | Show raw `yt-dlp` output | `false` |
+| `-v, --version` | Print installed version | — |
+| `-h, --help` | Show help screen | — |
 
-### Yardımcı Komutlar
+### Helper Commands
 
 ```bash
-ytsave info "https://youtu.be/YE7VzlLtp-4"   # Başlık, süre ve mevcut çözünürlükleri görüntüle
-ytsave update                                # Medya araçlarını en güncel sürüme yükselt
-ytsave doctor                                # Sistem ve araç durumunu kontrol et
+ytsave info "https://youtu.be/YE7VzlLtp-4"   # View title, duration, and available resolutions
+ytsave update                                # Update download tools
+ytsave doctor                                # Check environment and tool paths
 ```
 
-`ytsave` paketini güncellemek için: `npm install -g ytsave@latest`
+To update `ytsave` itself: `npm install -g ytsave@latest`
 
 ---
 
-## Sorun Giderme
+## Troubleshooting
 
-### 1. `Sign in to confirm you’re not a bot` hatası
+### 1. `Sign in to confirm you’re not a bot`
 
-YouTube; VPN / Cloudflare WARP açıkken, ortak ağlarda veya aynı IP'den peş peşe yoğun indirme yapıldığında geçici olarak oturum doğrulaması isteyebilir:
+YouTube may temporarily request session verification when using a VPN / Cloudflare WARP, on shared networks, or after repeated heavy downloads from the same IP:
 
-- **VPN veya Cloudflare WARP açıksa kapatın:** Çoğu durumda ek hiçbir parametreye gerek kalmadan indirme doğrudan çalışır.
-- **Tarayıcı oturumunuzu kullanın:**
+- **Turn off VPN or Cloudflare WARP:** In most cases, downloads work immediately with no extra flags once VPN/WARP is disabled.
+- **Use your signed-in browser session:**
   ```bash
   ytsave "https://youtu.be/YE7VzlLtp-4" -q 1080p --cookies-from-browser chrome
   ```
-  *(Tarayıcınıza göre `chrome`, `safari`, `firefox`, `brave` veya `edge` yazabilirsiniz. Kalıcı tanımlamak için `export YTSAVE_COOKIES_FROM_BROWSER=chrome` ortam değişkenini kullanabilirsiniz.)*
+  *(Supported browsers: `chrome`, `safari`, `firefox`, `brave`, `edge`. You can also set `export YTSAVE_COOKIES_FROM_BROWSER=chrome` so you don't have to pass the flag each time.)*
 
-### 2. Tarayıcı çerezi okuma izinleri (macOS ve Windows)
+### 2. Browser cookie access on macOS & Windows
 
-`--cookies-from-browser` kullanırken işletim sistemi kaynaklı bir hata alırsanız:
+If `--cookies-from-browser` reports an OS permission or database error:
 
-- **macOS (`could not find ... cookies database`):** macOS gizlilik koruması Terminal'in tarayıcı verilerini okumasını engeller. **Sistem Ayarları → Gizlilik ve Güvenlik → Tam Disk Erişimi (Full Disk Access)** menüsünden kullandığınız terminal uygulamasını aktif edip terminali yeniden başlatın.
-- **Windows (`Permission denied` / `Failed to decrypt with DPAPI`):** Windows'ta Chrome ve Edge açıkken çerez veritabanını kilitler ve App-Bound Encryption kullanır. `--cookies-from-browser firefox` tercih edin veya Chrome/Edge'i tamamen kapatıp tekrar deneyin.
-- **Alternatif (her iki sistemde izin gerektirmeden):** Tarayıcınızdan `cookies.txt` (Netscape formatı) dışa aktarıp `--cookies cookies.txt` parametresiyle çalıştırın.
+- **macOS (`could not find ... cookies database`):** macOS privacy protection blocks terminals from reading browser data by default. Enable your terminal app in **System Settings → Privacy & Security → Full Disk Access**, then restart the terminal.
+- **Windows (`Permission denied` / `Failed to decrypt with DPAPI`):** Chrome and Edge on Windows lock their cookie database while open and use App-Bound Encryption. Use `--cookies-from-browser firefox` instead, or close Chrome/Edge completely before running the command.
+- **Alternative (works anywhere without OS permissions):** Export a Netscape `cookies.txt` file from your browser and pass `--cookies cookies.txt`.
 
 ---
 
-## Node.js ve TypeScript API
+## Node.js & TypeScript API
 
-`ytsave`'i kendi JavaScript veya TypeScript projelerinizde kütüphane olarak kullanabilirsiniz (bağımlılık içermez, yerleşik `.d.ts` tip tanımlarıyla gelir):
+Use `ytsave` inside your own JavaScript or TypeScript project (TypeScript types included):
 
 ```bash
 npm install ytsave
@@ -145,42 +147,42 @@ import {
   PauseController,
 } from "ytsave";
 
-// İlerleme takibi, duraklatma/devam ettirme ve iptal desteğiyle video indirme
+// Download a video with live progress, pause/resume, and cancellation support
 const pauseController = new PauseController();
 const abortController = new AbortController();
 
 const video = await downloadVideo("https://youtu.be/YE7VzlLtp-4", {
   format: "mp4",
   quality: "1080p",
-  output: "./videolar",
+  output: "./videos",
   pauseController,
   signal: abortController.signal,
   onProgress: ({ phase, percent }) => {
     if (phase === "downloading" && percent !== null) {
-      console.log(`%${percent.toFixed(1)}`);
+      console.log(`${percent.toFixed(1)}%`);
     }
   },
 });
 
-console.log("Kaydedildi:", video.filePath);
+console.log("Saved to:", video.filePath);
 
-// Çalma listesini MP3 olarak indirme
+// Download a playlist as MP3
 const playlist = await downloadPlaylist("https://www.youtube.com/playlist?list=PLAYLIST_ID", {
   format: "mp3",
-  output: "./muzik",
+  output: "./music",
 });
 
-// İndirmeden video veya çalma listesi bilgilerini alma
+// Fetch video or playlist info without downloading
 const info = await getVideoInfo("https://youtu.be/YE7VzlLtp-4");
 console.log(info.title, info.availableResolutions);
 ```
 
 ---
 
-## Yasal Uyarı
+## Disclaimer
 
-Yalnızca kişisel ve eğitim amaçlı kullanım içindir. Lütfen telif hakkı yasalarına ve ilgili platformların kullanım koşullarına uyun.
+For personal and educational use only. Please respect copyright laws and platform Terms of Service.
 
-## Lisans
+## License
 
 [Apache-2.0](./LICENSE)
