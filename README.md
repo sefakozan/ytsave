@@ -1,30 +1,30 @@
 <p align="right">
-<a href="https://www.npmjs.com/package/ytsave"><img src="https://nodei.co/npm/ytsave.svg?data=d" alt="ytsave on npm"></a>
+<a href="https://www.npmjs.com/package/ytsave"><img src="https://nodei.co/npm/ytsave.svg?data=d" alt="npm üzerinde ytsave"></a>
 </p>
 
 # ytsave
 
-Download YouTube videos, playlists, and audio (`MP4`, `MP3`, `M4A`, and more) straight from your terminal or Node.js app. Works out of the box on **macOS**, **Windows**, and **Linux** — no Python or manual FFmpeg setup required.
+YouTube video, çalma listesi ve ses dosyalarını (`MP4`, `MP3`, `M4A` ve daha fazlası) doğrudan terminalden veya Node.js uygulamanızdan indirin. **macOS**, **Windows** ve **Linux** üzerinde doğrudan çalışır — hiçbir bağımlılık içermez.
 
-![ytsave showing the progress of a YouTube video download in macOS Terminal](./docs/cli-demo.png)
+![macOS Terminal üzerinde ytsave indirme ekranı](./docs/cli-demo.png)
 
-## Install
+## Kurulum
 
-Requires **Node.js 18** or newer.
+**Node.js 18** veya üzeri gerekir.
 
 ```bash
 npm install -g ytsave
 ```
 
-## Quick Start
+## Hızlı Başlangıç
 
-**Guided mode (easiest):** Run `ytsave` with no arguments and follow the prompts to paste a link and pick the format, quality, and output folder.
+**Etkileşimli mod (en kolayı):** Argüman vermeden `ytsave` çalıştırın; bağlantıyı yapıştırıp format, kalite ve kayıt klasörünü adım adım seçin.
 
 ```bash
 ytsave
 ```
 
-**One-line download:** Pass any YouTube video or playlist link directly.
+**Tek komutla indirme:** Video veya çalma listesi bağlantısını doğrudan verin.
 
 ```bash
 ytsave "https://youtu.be/YE7VzlLtp-4"
@@ -32,83 +32,83 @@ ytsave "https://youtu.be/YE7VzlLtp-4"
 
 ---
 
-## Common Examples
+## Kullanım Örnekleri
 
-**Save MP4 video in a specific quality (`1080p`, `4k`, `720p`, `best`):**
+**Belirli kalitede MP4 video indirme (`1080p`, `4k`, `720p`, `best`):**
 
 ```bash
-ytsave "https://youtu.be/YE7VzlLtp-4" -q 1080p -o ./videos
+ytsave "https://youtu.be/YE7VzlLtp-4" -q 1080p -o ./videolar
 ```
 
-**Extract MP3 or M4A audio:**
+**MP3 veya M4A ses olarak indirme:**
 
 ```bash
-ytsave "https://youtu.be/YE7VzlLtp-4" -f mp3 -o ./music
-ytsave "https://youtu.be/YE7VzlLtp-4" -f m4a -o ./music
+ytsave "https://youtu.be/YE7VzlLtp-4" -f mp3 -o ./muzik
+ytsave "https://youtu.be/YE7VzlLtp-4" -f m4a -o ./muzik
 ```
 
-**Download a playlist (full list or selected items):**
+**Çalma listesi indirme (tamamı veya seçili aralık):**
 
 ```bash
-ytsave "https://www.youtube.com/playlist?list=PLAYLIST_ID" -o ./videos
-ytsave "https://www.youtube.com/playlist?list=PLAYLIST_ID" --playlist-items 1-5 -f mp3 -o ./music
+ytsave "https://www.youtube.com/playlist?list=PLAYLIST_ID" -o ./videolar
+ytsave "https://www.youtube.com/playlist?list=PLAYLIST_ID" --playlist-items 1-5 -f mp3 -o ./muzik
 ```
 
-**Include subtitles, metadata, or cover art:**
+**Altyazı, medya etiketi ve kapak görseli ekleme:**
 
 ```bash
-ytsave "https://youtu.be/YE7VzlLtp-4" --subtitles en,tr --embed-metadata --embed-thumbnail
+ytsave "https://youtu.be/YE7VzlLtp-4" --subtitles tr,en --embed-metadata --embed-thumbnail
 ```
 
 ---
 
-## Pause, Resume & Continue Downloads
+## Duraklatma, Başlatma ve Kaldığı Yerden Devam Etme
 
-While a download is running in the terminal:
+Terminalde indirme devam ederken:
 
-- **`Space`** — Pause the download. Press **`Space`** again to resume immediately.
-- **`Ctrl+C`** (**`Control+C`** on macOS) — Cancel the download.
+- **`Space`** — İndirmeyi duraklatır. Tekrar **`Space`** tuşuna bastığınızda kaldığı yerden devam eder.
+- **`Ctrl+C`** (macOS'te **`Control+C`**) — İndirmeyi iptal eder.
 
-**Resume a cancelled download:** Partial progress is saved automatically. Run the download again with the **same format** and `ytsave` continues from where it left off instead of starting over.
+**İptal edilen indirmeyi sürdürme:** İndirilen kısım otomatik olarak kaydedilir. Aynı içeriği **aynı formatla** tekrar indirdiğinizde baştan başlamaz, kaldığı yerden kalan kısmı tamamlar.
 
 ---
 
-## CLI Options
+## Komut Satırı Seçenekleri
 
-| Option | Description | Default |
+| Seçenek | Açıklama | Varsayılan |
 | --- | --- | --- |
-| `-f, --format <fmt>` | `mp4`, `webm`, `mkv`, `mp3`, `m4a`, `wav`, `flac`, `opus` | `mp4` |
-| `-q, --quality <q>` | `best`, `4k` (`2160p`), `1440p`, `1080p`, `720p`, `480p`, `360p`, `320k`, `worst` | `best` |
-| `-o, --output <dir>` | Folder to save downloaded files | `.` |
-| `--playlist` | Download the whole playlist when a link includes `list=` | `false` |
-| `--no-playlist` | Download only the single video | — |
-| `--playlist-items <range>` | Choose playlist items (e.g. `1-5` or `1,3,7`) | — |
-| `--subtitles [langs]` | Download subtitles (e.g. `en,tr`) | `en.*,tr.*` |
-| `--embed-metadata` | Embed title/artist metadata into the file | `false` |
-| `--embed-thumbnail` | Embed video thumbnail as cover art | `false` |
-| `--cookies-from-browser <name>` | Use browser login (`chrome`, `firefox`, `safari`, `edge`, `brave`) | — |
-| `--cookies <file>` | Path to a Netscape `cookies.txt` file | — |
-| `--proxy <url>` | HTTP/HTTPS/SOCKS proxy URL | — |
-| `--quiet` | Hide progress output | `false` |
-| `--verbose` | Show raw `yt-dlp` output | `false` |
-| `-v, --version` | Show installed version | — |
-| `-h, --help` | Show help | — |
+| `-f, --format <fmt>` | Çıktı formatı (`mp4`, `webm`, `mkv`, `mp3`, `m4a`, `wav`, `flac`, `opus`) | `mp4` |
+| `-q, --quality <q>` | Kalite (`best`, `4k` / `2160p`, `1440p`, `1080p`, `720p`, `480p`, `360p`, `320k`, `worst`) | `best` |
+| `-o, --output <dir>` | Dosyaların kaydedileceği klasör | `.` |
+| `--playlist` | Bağlantıda `list=` varsa tüm çalma listesini indir | `false` |
+| `--no-playlist` | Yalnızca tek videoyu indir | — |
+| `--playlist-items <aralık>` | Belirli videoları seç (örn. `1-5` veya `1,3,7`) | — |
+| `--subtitles [diller]` | Altyazıları indir (örn. `tr,en`) | `en.*,tr.*` |
+| `--embed-metadata` | Başlık/sanatçı bilgilerini dosyaya göm | `false` |
+| `--embed-thumbnail` | Video küçük resmini kapak görseli olarak göm | `false` |
+| `--cookies-from-browser <ad>` | Tarayıcı oturumunu kullan (`chrome`, `firefox`, `safari`, `edge`, `brave`) | — |
+| `--cookies <dosya>` | Netscape formatında `cookies.txt` dosya yolu | — |
+| `--proxy <url>` | HTTP/HTTPS/SOCKS proxy adresi | — |
+| `--quiet` | İlerleme çıktısını gizle | `false` |
+| `--verbose` | Ham `yt-dlp` çıktısını göster | `false` |
+| `-v, --version` | Kurulu sürümü göster | — |
+| `-h, --help` | Yardım ekranını göster | — |
 
-### Helper Commands
+### Yardımcı Komutlar
 
 ```bash
-ytsave info "https://youtu.be/YE7VzlLtp-4"   # View title, duration, and available qualities
-ytsave update                                # Update managed media tools
-ytsave doctor                                # Check environment and tool paths
+ytsave info "https://youtu.be/YE7VzlLtp-4"   # Başlık, süre ve mevcut çözünürlükleri görüntüle
+ytsave update                                # Medya araçlarını en güncel sürüme yükselt
+ytsave doctor                                # Sistem ve araç durumunu kontrol et
 ```
 
-To update `ytsave` itself, run `npm install -g ytsave@latest`.
+`ytsave` paketini güncellemek için: `npm install -g ytsave@latest`
 
 ---
 
-## Node.js & TypeScript API
+## Node.js ve TypeScript API
 
-Use `ytsave` inside your own JavaScript or TypeScript project (zero npm dependencies, built-in `.d.ts` types):
+`ytsave`'i kendi JavaScript veya TypeScript projelerinizde kütüphane olarak kullanabilirsiniz (bağımlılık içermez, yerleşik `.d.ts` tip tanımlarıyla gelir):
 
 ```bash
 npm install ytsave
@@ -122,42 +122,42 @@ import {
   PauseController,
 } from "ytsave";
 
-// Download a video with live progress, pause/resume, and cancellation support
+// İlerleme takibi, duraklatma/devam ettirme ve iptal desteğiyle video indirme
 const pauseController = new PauseController();
 const abortController = new AbortController();
 
 const video = await downloadVideo("https://youtu.be/YE7VzlLtp-4", {
   format: "mp4",
   quality: "1080p",
-  output: "./videos",
+  output: "./videolar",
   pauseController,
   signal: abortController.signal,
   onProgress: ({ phase, percent }) => {
     if (phase === "downloading" && percent !== null) {
-      console.log(`${percent.toFixed(1)}%`);
+      console.log(`%${percent.toFixed(1)}`);
     }
   },
 });
 
-console.log("Saved to:", video.filePath);
+console.log("Kaydedildi:", video.filePath);
 
-// Download a playlist as MP3
+// Çalma listesini MP3 olarak indirme
 const playlist = await downloadPlaylist("https://www.youtube.com/playlist?list=PLAYLIST_ID", {
   format: "mp3",
-  output: "./music",
+  output: "./muzik",
 });
 
-// Fetch video or playlist info without downloading
+// İndirmeden video veya çalma listesi bilgilerini alma
 const info = await getVideoInfo("https://youtu.be/YE7VzlLtp-4");
 console.log(info.title, info.availableResolutions);
 ```
 
 ---
 
-## Disclaimer
+## Yasal Uyarı
 
-For personal and educational use only. Please respect copyright laws and platform Terms of Service.
+Yalnızca kişisel ve eğitim amaçlı kullanım içindir. Lütfen telif hakkı yasalarına ve ilgili platformların kullanım koşullarına uyun.
 
-## License
+## Lisans
 
 [Apache-2.0](./LICENSE)
