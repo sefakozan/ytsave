@@ -1,9 +1,23 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { ensureBinaries, getBinDir, updateBinaries } from "./binaries.js";
-import { canDownloadDirectly, DirectDownloadUnavailable, downloadDirect } from "./direct-download.js";
+import {
+  canDownloadDirectly,
+  DirectDownloadUnavailable,
+  downloadDirect,
+  hasDirectPartial,
+} from "./direct-download.js";
+import {
+  createAbortError,
+  resolveSpawnCommand,
+  resumePosixProcess,
+  supportsPosixSuspend,
+  suspendPosixProcess,
+  terminateChildProcess,
+} from "./process.js";
 import { parseMediaUrl } from "./url.js";
 
 export const VIDEO_FORMATS = Object.freeze(["mp4", "webm", "mkv"]);
@@ -22,7 +36,8 @@ export const QUALITY_HEIGHT_MAP = Object.freeze({
   "240p": 240,
 });
 
-export const AUDIO_QUALITY_SET = new Set(["best", "320k", "256k", "192k", "128k", "worst"]);
+const EXPLICIT_AUDIO_BITRATES = new Set(["320k", "256k", "192k", "128k"]);
+
 export const SUPPORTED_QUALITIES = Object.freeze([
   "best",
   "2160p",
@@ -70,7 +85,7 @@ export function normalizeQuality(quality = "best") {
   const normalized = String(quality || "best").trim().toLowerCase();
   if (!SUPPORTED_QUALITIES.includes(normalized)) {
     throw new Error(
-      `Unsupported quality "${quality}". Supported qualities: best, 2160p (4k), 1440p (2k), 1080p, 720p, 480p, 360p, worst`
+      `Unsupported quality "${quality}". Supported qualities: ${SUPPORTED_QUALITIES.join(", ")}`
     );
   }
   return normalized;
@@ -90,7 +105,7 @@ export function buildFormatArgs(format, quality = "best") {
     const audioQuality =
       qual === "worst"
         ? "9"
-        : ["320k", "256k", "192k", "128k"].includes(qual)
+        : EXPLICIT_AUDIO_BITRATES.has(qual)
           ? qual.toUpperCase()
           : "0";
     return ["-f", "bestaudio/best", "-x", "--audio-format", fmt, "--audio-quality", audioQuality];
@@ -99,7 +114,9 @@ export function buildFormatArgs(format, quality = "best") {
   if (qual === "worst") {
     return [
       "-f",
-      fmt === "mp4" ? "worstvideo[ext=mp4]+worstaudio[ext=m4a]/worst[ext=mp4]/worst" : "worstvideo+worstaudio/worst",
+      fmt === "mp4"
+        ? "worstvideo[ext=mp4]+worstaudio[ext=m4a]/worst[ext=mp4]/worst"
+        : "worstvideo+worstaudio/worst",
       "--merge-output-format",
       fmt,
     ];
@@ -240,6 +257,19 @@ export function parsePrintedFileLine(line) {
 }
 
 /**
+ * Compute safe `--trim-filenames` length so temporary `.part` and fragment paths
+ * never exceed Windows `MAX_PATH` (260 characters).
+ * @param {string} outputDir
+ * @param {string | undefined} tempDir
+ * @returns {string}
+ */
+function resolveFilenameTrimLimit(outputDir, tempDir) {
+  if (process.platform !== "win32") return "200";
+  const longestBase = Math.max(outputDir ? outputDir.length : 0, tempDir ? tempDir.length : 0);
+  return String(Math.max(48, Math.min(200, 220 - longestBase)));
+}
+
+/**
  * Build complete `yt-dlp` command-line arguments for a download request.
  *
  * @param {string} normalizedUrl
@@ -267,10 +297,13 @@ export function parsePrintedFileLine(line) {
  */
 export function buildYtDlpArgs(normalizedUrl, config) {
   const args = [
+    "--ignore-config",
     "--no-simulate",
+    "--continue",
+    "--part",
     "--newline",
     "--trim-filenames",
-    "200",
+    resolveFilenameTrimLimit(config.outputDir, config.tempDir),
     "--js-runtimes",
     `node:${config.binaries.nodePath}`,
   ];
@@ -374,132 +407,312 @@ function isPotentialOutdatedExtractorError(message) {
 }
 
 /**
- * Spawn `yt-dlp` and parse structured progress & output metadata.
+ * Resolve a deterministic temporary cache directory for partial downloads so cancelled or
+ * interrupted downloads resume seamlessly when re-run with the same format.
+ *
+ * @param {string} outputDir
+ * @param {import("./url.js").parseMediaUrl extends (u: string) => infer R ? R : any} parsedUrl
+ * @param {boolean} isPlaylist
+ * @param {string} format
+ * @param {string} quality
+ * @param {Record<string, any>} options
+ * @returns {string}
  */
-function executeYtDlp(ytDlpPath, args, options = {}) {
-  return new Promise((resolve, reject) => {
-    const rawOutput = Boolean(options.rawOutput);
-    const child = spawn(ytDlpPath, args, {
-      cwd: options.cwd || process.cwd(),
-      shell: false,
-      windowsHide: true,
-      stdio: rawOutput ? "inherit" : ["ignore", "pipe", "pipe"],
-    });
+export function resolveDownloadTempDir(outputDir, parsedUrl, isPlaylist, format, quality, options = {}) {
+  const downloadsRoot = path.join(getBinDir(options.binDir), "downloads");
 
-    /** @type {Map<string, {filePath: string, id: string | null, title: string | null, duration: number | null, ext: string | null}>} */
-    const filesMap = new Map();
-    const errorLines = [];
-    let aborted = false;
+  // Preserve seamless resume for pre-existing 64-char SHA-256 partial folders already on disk.
+  const legacyKey = createHash("sha256")
+    .update(
+      JSON.stringify([
+        outputDir,
+        parsedUrl.url,
+        isPlaylist,
+        format,
+        quality,
+        options.filenameTemplate,
+        options.extraArgs,
+      ])
+    )
+    .digest("hex");
+  const legacyDir = path.join(downloadsRoot, legacyKey);
+  if (fs.existsSync(legacyDir)) {
+    return legacyDir;
+  }
 
-    const onAbort = () => {
-      aborted = true;
-      try {
-        child.kill("SIGTERM");
-      } catch {
-        // ignore
-      }
-    };
+  const normalizedDir = process.platform === "win32" ? outputDir.toLowerCase() : outputDir;
+  const mediaIdentity =
+    parsedUrl.isYouTube && !isPlaylist && parsedUrl.videoId
+      ? `yt:video:${parsedUrl.videoId}`
+      : parsedUrl.isYouTube && isPlaylist && parsedUrl.playlistId
+        ? `yt:playlist:${parsedUrl.playlistId}`
+        : parsedUrl.url;
 
-    if (options.signal) {
-      if (options.signal.aborted) {
-        onAbort();
-      } else {
-        options.signal.addEventListener("abort", onAbort, { once: true });
-      }
+  const key = createHash("sha256")
+    .update(
+      JSON.stringify([
+        normalizedDir,
+        mediaIdentity,
+        isPlaylist,
+        format,
+        quality,
+        options.filenameTemplate || "",
+        options.extraArgs || [],
+      ])
+    )
+    .digest("hex")
+    .slice(0, 24);
+
+  return path.join(downloadsRoot, key);
+}
+
+/**
+ * Check whether `tempDir` already contains `yt-dlp` partial files (excluding direct-download state).
+ * @param {string} tempDir
+ * @returns {Promise<boolean>}
+ */
+async function hasYtDlpPartials(tempDir) {
+  try {
+    const entries = await fsp.readdir(tempDir);
+    return entries.some(
+      (name) => name !== "direct.part" && name !== "direct.json" && !name.startsWith(".")
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Spawn `yt-dlp` and parse structured progress & output metadata with full pause/resume
+ * and clean cross-platform cancellation support.
+ *
+ * - On macOS & Linux: suspends and resumes the `yt-dlp` process group in place via `SIGSTOP`/`SIGCONT`.
+ * - On Windows (or when `suspendStrategy === "respawn"`): cleanly stops the process tree on pause
+ *   (releasing `.part` file locks) and respawns `yt-dlp` with `--continue` on resume.
+ */
+export async function executeYtDlp(ytDlpPath, args, options = {}) {
+  const rawOutput = Boolean(options.rawOutput);
+  const pauseController = options.pauseController || null;
+  const usePosixSuspend =
+    supportsPosixSuspend() && options.suspendStrategy !== "respawn" && !rawOutput;
+
+  /** @type {Map<string, {filePath: string, id: string | null, title: string | null, duration: number | null, ext: string | null}>} */
+  const filesMap = new Map();
+  const errorLines = [];
+  let aborted = Boolean(options.signal?.aborted);
+
+  const pushErrorLine = (text) => {
+    errorLines.push(text);
+    if (errorLines.length > 25) errorLines.shift();
+  };
+
+  const handleLine = (rawLine, isStderr) => {
+    const line = rawLine.trim();
+    if (!line) return;
+
+    const progress = parseProgressLine(line);
+    if (progress) {
+      options.onProgress?.(progress);
+      return;
     }
 
-    const cleanupSignal = () => {
-      if (options.signal) {
-        options.signal.removeEventListener("abort", onAbort);
-      }
-    };
+    const fileEntry = parsePrintedFileLine(line);
+    if (fileEntry) {
+      const key = fileEntry.id || fileEntry.filePath;
+      const prev = filesMap.get(key);
+      filesMap.set(key, {
+        filePath: fileEntry.filePath || prev?.filePath,
+        id: fileEntry.id || prev?.id || null,
+        title: fileEntry.title || prev?.title || null,
+        duration: fileEntry.duration ?? prev?.duration ?? null,
+        ext: fileEntry.ext || prev?.ext || null,
+      });
+      return;
+    }
 
-    const handleLine = (rawLine, isStderr) => {
-      const line = rawLine.trim();
-      if (!line) return;
+    if (isStderr || line.startsWith("ERROR:")) {
+      pushErrorLine(line.replace(/^ERROR:\s*/i, ""));
+    }
+  };
 
-      const progress = parseProgressLine(line);
-      if (progress) {
-        options.onProgress?.(progress);
-        return;
-      }
+  while (true) {
+    if (aborted || options.signal?.aborted) {
+      throw createAbortError();
+    }
 
-      const fileEntry = parsePrintedFileLine(line);
-      if (fileEntry) {
-        const key = fileEntry.id || fileEntry.filePath;
-        const prev = filesMap.get(key);
-        filesMap.set(key, {
-          filePath: fileEntry.filePath || prev?.filePath,
-          id: fileEntry.id || prev?.id || null,
-          title: fileEntry.title || prev?.title || null,
-          duration: fileEntry.duration ?? prev?.duration ?? null,
-          ext: fileEntry.ext || prev?.ext || null,
+    if (pauseController?.paused) {
+      await pauseController.waitIfPaused(options.signal);
+    }
+
+    if (aborted || options.signal?.aborted) {
+      throw createAbortError();
+    }
+
+    const resolved = resolveSpawnCommand(ytDlpPath, args);
+    const useGroup = process.platform !== "win32" && !rawOutput;
+
+    const attemptResult = await new Promise((resolve, reject) => {
+      let child;
+      try {
+        child = spawn(resolved.file, resolved.args, {
+          cwd: options.cwd || process.cwd(),
+          shell: false,
+          detached: useGroup,
+          windowsHide: true,
+          stdio: rawOutput ? "inherit" : ["ignore", "pipe", "pipe"],
         });
+      } catch (err) {
+        reject(new Error(`Failed to execute yt-dlp (${ytDlpPath}): ${err.message}`));
         return;
       }
 
-      if (isStderr || line.startsWith("ERROR:")) {
-        errorLines.push(line.replace(/^ERROR:\s*/i, ""));
-      }
-    };
+      let isSuspended = false;
+      let pausedStop = false;
+      /** @type {Promise<void> | null} */
+      let stopPromise = null;
 
-    if (!rawOutput) {
+      const onParentExit = () => {
+        if (useGroup && child.pid) {
+          try {
+            process.kill(-child.pid, "SIGKILL");
+          } catch {
+            // ignore
+          }
+        } else {
+          try {
+            child.kill("SIGKILL");
+          } catch {
+            // ignore
+          }
+        }
+      };
+      process.on("exit", onParentExit);
+
+      const triggerStop = (forAbort) => {
+        if (forAbort) aborted = true;
+        if (!stopPromise) {
+          const wasPaused = isSuspended;
+          isSuspended = false;
+          stopPromise = terminateChildProcess(child, {
+            useGroup,
+            wasPaused,
+            gracefulSignal: "SIGINT",
+          });
+        }
+      };
+
+      const onAbort = () => {
+        triggerStop(true);
+      };
+
+      if (options.signal) {
+        if (options.signal.aborted) {
+          onAbort();
+        } else {
+          options.signal.addEventListener("abort", onAbort, { once: true });
+        }
+      }
+
+      const offPause = pauseController
+        ? pauseController.onChange((paused) => {
+            if (aborted) return;
+            if (paused) {
+              if (usePosixSuspend) {
+                isSuspended = true;
+                suspendPosixProcess(child, useGroup);
+              } else if (!pausedStop) {
+                pausedStop = true;
+                triggerStop(false);
+              }
+            } else if (usePosixSuspend && isSuspended) {
+              isSuspended = false;
+              resumePosixProcess(child, useGroup);
+            }
+          })
+        : null;
+
+      // Handle race where pause occurred right as child spawned
+      if (pauseController?.paused && !aborted) {
+        if (usePosixSuspend) {
+          isSuspended = true;
+          suspendPosixProcess(child, useGroup);
+        } else {
+          pausedStop = true;
+          triggerStop(false);
+        }
+      }
+
+      const cleanupListeners = () => {
+        process.removeListener("exit", onParentExit);
+        offPause?.();
+        options.signal?.removeEventListener("abort", onAbort);
+      };
+
       let stdoutBuf = "";
       let stderrBuf = "";
+      if (!rawOutput) {
+        child.stdout.on("data", (chunk) => {
+          stdoutBuf += chunk.toString("utf8");
+          const lines = stdoutBuf.split(/\r?\n|\r/);
+          stdoutBuf = lines.pop() ?? "";
+          for (const l of lines) handleLine(l, false);
+        });
 
-      child.stdout.on("data", (chunk) => {
-        stdoutBuf += chunk.toString("utf8");
-        const lines = stdoutBuf.split(/\r?\n|\r/);
-        stdoutBuf = lines.pop() ?? "";
-        for (const l of lines) handleLine(l, false);
+        child.stderr.on("data", (chunk) => {
+          stderrBuf += chunk.toString("utf8");
+          const lines = stderrBuf.split(/\r?\n|\r/);
+          stderrBuf = lines.pop() ?? "";
+          for (const l of lines) handleLine(l, true);
+        });
+      }
+
+      child.on("error", (err) => {
+        cleanupListeners();
+        reject(new Error(`Failed to execute yt-dlp (${ytDlpPath}): ${err.message}`));
       });
 
-      child.stderr.on("data", (chunk) => {
-        stderrBuf += chunk.toString("utf8");
-        const lines = stderrBuf.split(/\r?\n|\r/);
-        stderrBuf = lines.pop() ?? "";
-        for (const l of lines) handleLine(l, true);
+      child.on("close", async (code, signal) => {
+        if (!rawOutput) {
+          if (stdoutBuf) handleLine(stdoutBuf, false);
+          if (stderrBuf) handleLine(stderrBuf, true);
+        }
+        cleanupListeners();
+        if (stopPromise) {
+          await stopPromise.catch(() => {});
+        }
+        resolve({ code, signal, pausedStop });
       });
+    });
 
-      child.on("close", () => {
-        if (stdoutBuf) handleLine(stdoutBuf, false);
-        if (stderrBuf) handleLine(stderrBuf, true);
-      });
+    if (aborted || options.signal?.aborted) {
+      throw createAbortError();
     }
 
-    child.on("error", (err) => {
-      cleanupSignal();
-      reject(new Error(`Failed to execute yt-dlp (${ytDlpPath}): ${err.message}`));
-    });
+    if (attemptResult.pausedStop) {
+      continue;
+    }
 
-    child.on("close", (code, signal) => {
-      cleanupSignal();
-      if (aborted) {
-        const abortErr = new Error("Download cancelled");
-        abortErr.name = "AbortError";
-        reject(abortErr);
-        return;
-      }
+    const files = Array.from(filesMap.values());
+    if (
+      attemptResult.code === 0 ||
+      (options.playlist && files.length > 0 && attemptResult.code === 1)
+    ) {
+      return { files };
+    }
 
-      const files = Array.from(filesMap.values());
-      if (code === 0 || (options.playlist && files.length > 0 && code === 1)) {
-        resolve({ files, warnings: errorLines });
-        return;
-      }
-
-      const detail = errorLines.slice(-4).join(" | ");
-      reject(
-        new Error(
-          detail || `yt-dlp exited with code ${code}${signal ? ` (signal ${signal})` : ""}`
-        )
-      );
-    });
-  });
+    const detail = errorLines.slice(-4).join(" | ");
+    throw new Error(
+      detail ||
+        `yt-dlp exited with code ${attemptResult.code}${
+          attemptResult.signal ? ` (signal ${attemptResult.signal})` : ""
+        }`
+    );
+  }
 }
 
 /**
  * Core download runner supporting single videos and playlists, automatic binary provisioning,
- * progress reporting, and self-healing updates on extractor failures.
+ * pause/resume, resumable partial downloads across cancellations, and self-healing updates.
  *
  * @param {string} url
  * @param {Record<string, any>} [options]
@@ -521,6 +734,8 @@ async function runDownload(url, options = {}, internal = {}) {
   options.signal?.throwIfAborted();
   await fsp.mkdir(outputDir, { recursive: true });
 
+  const tempDir = resolveDownloadTempDir(outputDir, parsedUrl, isPlaylist, format, quality, options);
+
   const resultFor = (files) => ({
     url: parsedUrl.url,
     isPlaylist,
@@ -533,29 +748,30 @@ async function runDownload(url, options = {}, internal = {}) {
   });
 
   if (canDownloadDirectly(parsedUrl, format, isPlaylist, options)) {
-    try {
-      const file = await downloadDirect(parsedUrl, {
-        format,
-        quality,
-        maxHeight: QUALITY_HEIGHT_MAP[quality],
-        outputDir,
-        signal: options.signal,
-        onProgress: options.onProgress,
-      });
-      return resultFor([file]);
-    } catch (err) {
-      options.signal?.throwIfAborted();
-      if (!(err instanceof DirectDownloadUnavailable)) throw err;
+    const preferExistingYtDlpCache =
+      !(await hasDirectPartial(tempDir)) && (await hasYtDlpPartials(tempDir));
+    if (!preferExistingYtDlpCache) {
+      try {
+        const file = await downloadDirect(parsedUrl, {
+          format,
+          quality,
+          maxHeight: QUALITY_HEIGHT_MAP[quality],
+          outputDir,
+          tempDir,
+          signal: options.signal,
+          pauseController: options.pauseController,
+          onProgress: options.onProgress,
+        });
+        return resultFor([file]);
+      } catch (err) {
+        options.signal?.throwIfAborted();
+        if (err?.name === "AbortError") throw err;
+        if (!(err instanceof DirectDownloadUnavailable)) throw err;
+      }
     }
   }
 
   options.signal?.throwIfAborted();
-
-  // Keep retries resumable while separating partial files for different download requests.
-  const downloadKey = createHash("sha256").update(JSON.stringify([
-    outputDir, parsedUrl.url, isPlaylist, format, quality, options.filenameTemplate, options.extraArgs,
-  ])).digest("hex");
-  const tempDir = path.join(getBinDir(), "downloads", downloadKey);
 
   const binaries = await ensureBinaries({
     ytDlpPath: options.ytDlpPath,
@@ -563,6 +779,7 @@ async function runDownload(url, options = {}, internal = {}) {
     binDir: options.binDir,
     needFfmpeg: true,
     signal: options.signal,
+    pauseController: options.pauseController,
     onSetupProgress: options.onSetupProgress,
   });
 
@@ -588,15 +805,18 @@ async function runDownload(url, options = {}, internal = {}) {
       binaries: binInfo,
     });
 
-  try {
-    const execResult = await executeYtDlp(binaries.ytDlpPath, buildArgsFor(binaries), {
-      cwd: outputDir,
-      playlist: isPlaylist,
-      rawOutput: options.verbose || options.rawOutput,
-      signal: options.signal,
-      onProgress: options.onProgress,
-    });
+  const runOptions = {
+    cwd: outputDir,
+    playlist: isPlaylist,
+    rawOutput: options.verbose || options.rawOutput,
+    signal: options.signal,
+    pauseController: options.pauseController,
+    onProgress: options.onProgress,
+  };
 
+  try {
+    const execResult = await executeYtDlp(binaries.ytDlpPath, buildArgsFor(binaries), runOptions);
+    await fsp.rmdir(tempDir).catch(() => {});
     return resultFor(execResult.files);
   } catch (err) {
     const canAutoHeal =
@@ -612,6 +832,7 @@ async function runDownload(url, options = {}, internal = {}) {
     const updated = await updateBinaries({
       binDir: options.binDir,
       signal: options.signal,
+      pauseController: options.pauseController,
       onSetupProgress: options.onSetupProgress,
     }).catch(() => null);
 
@@ -628,15 +849,9 @@ async function runDownload(url, options = {}, internal = {}) {
     const retryResult = await executeYtDlp(
       refreshedBinaries.ytDlpPath,
       buildArgsFor(refreshedBinaries),
-      {
-        cwd: outputDir,
-        playlist: isPlaylist,
-        rawOutput: options.verbose || options.rawOutput,
-        signal: options.signal,
-        onProgress: options.onProgress,
-      }
+      runOptions
     );
-
+    await fsp.rmdir(tempDir).catch(() => {});
     return resultFor(retryResult.files);
   }
 }
@@ -701,6 +916,7 @@ export async function getVideoInfo(url, options = {}) {
 
   const isPlaylist = options.playlist ?? parsedUrl.isPurePlaylist;
   const args = [
+    "--ignore-config",
     "--dump-single-json",
     "--no-warnings",
     "--js-runtimes",
@@ -725,24 +941,25 @@ export async function getVideoInfo(url, options = {}) {
 
   args.push("--", parsedUrl.url);
 
+  const resolved = resolveSpawnCommand(binaries.ytDlpPath, args);
+  const useGroup = process.platform !== "win32";
+
   const rawJson = await new Promise((resolve, reject) => {
-    const child = spawn(binaries.ytDlpPath, args, {
+    const child = spawn(resolved.file, resolved.args, {
       stdio: ["ignore", "pipe", "pipe"],
       shell: false,
+      detached: useGroup,
       windowsHide: true,
     });
 
     const stdoutChunks = [];
     const stderrChunks = [];
     let aborted = false;
+    let stopPromise = null;
 
     const onAbort = () => {
       aborted = true;
-      try {
-        child.kill("SIGTERM");
-      } catch {
-        // ignore
-      }
+      stopPromise = terminateChildProcess(child, { useGroup, gracefulSignal: "SIGTERM" });
     };
 
     if (options.signal) {
@@ -752,17 +969,22 @@ export async function getVideoInfo(url, options = {}) {
 
     child.stdout.on("data", (c) => stdoutChunks.push(c));
     child.stderr.on("data", (c) => stderrChunks.push(c));
-    child.on("error", (err) => reject(new Error(`Failed to execute yt-dlp: ${err.message}`)));
-    child.on("close", (code) => {
-      if (options.signal) options.signal.removeEventListener("abort", onAbort);
+    child.on("error", (err) => {
+      options.signal?.removeEventListener("abort", onAbort);
+      reject(new Error(`Failed to execute yt-dlp: ${err.message}`));
+    });
+    child.on("close", async (code) => {
+      options.signal?.removeEventListener("abort", onAbort);
+      if (stopPromise) await stopPromise.catch(() => {});
       if (aborted) {
-        const abortErr = new Error("Metadata request cancelled");
-        abortErr.name = "AbortError";
-        reject(abortErr);
+        reject(createAbortError("Metadata request cancelled"));
         return;
       }
       if (code !== 0) {
-        const msg = Buffer.concat(stderrChunks).toString("utf8").trim().replace(/^ERROR:\s*/i, "");
+        const msg = Buffer.concat(stderrChunks)
+          .toString("utf8")
+          .trim()
+          .replace(/^ERROR:\s*/i, "");
         reject(new Error(msg || `yt-dlp exited with code ${code}`));
         return;
       }

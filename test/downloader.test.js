@@ -1,17 +1,19 @@
-import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import test from "node:test";
 import {
   buildFormatArgs,
   buildYtDlpArgs,
   downloadPlaylist,
   downloadVideo,
+  executeYtDlp,
   getVideoInfo,
   parsePrintedFileLine,
   parseProgressLine,
 } from "../src/downloader.js";
+import { PauseController } from "../src/index.js";
 
 test("buildFormatArgs constructs audio and video selectors accurately", () => {
   const mp3Args = buildFormatArgs("mp3", "best");
@@ -33,7 +35,7 @@ test("buildFormatArgs constructs audio and video selectors accurately", () => {
   assert.ok(mp44k.some((a) => a.includes("height<=2160")));
 });
 
-test("buildYtDlpArgs injects Node JS runtime, ffmpeg location, output path, and playlist flags", () => {
+test("buildYtDlpArgs injects resume flags, Node JS runtime, ffmpeg location, output path, and playlist flags", () => {
   const args = buildYtDlpArgs("https://www.youtube.com/watch?v=dQw4w9WgXcQ", {
     playlist: false,
     format: "mp4",
@@ -47,6 +49,10 @@ test("buildYtDlpArgs injects Node JS runtime, ffmpeg location, output path, and 
       ffmpegLocation: "/opt/ffmpeg/bin",
     },
   });
+
+  assert.ok(args.includes("--ignore-config"));
+  assert.ok(args.includes("--continue"));
+  assert.ok(args.includes("--part"));
 
   const jsRuntimeIdx = args.indexOf("--js-runtimes");
   assert.notEqual(jsRuntimeIdx, -1);
@@ -99,20 +105,18 @@ test("parseProgressLine and parsePrintedFileLine parse structured templates clea
   });
 });
 
-test("downloadVideo, downloadPlaylist, and getVideoInfo work end-to-end with mock binaries and relative output paths", async () => {
-  if (process.platform === "win32") return;
-
+test("downloadVideo, downloadPlaylist, and getVideoInfo work end-to-end across platforms with mock binaries", async () => {
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ytsave-e2e-mock-"));
   const origCwd = process.cwd();
 
   try {
     const fakeYtDlp = path.join(tmpRoot, "fake-yt-dlp.mjs");
-    const fakeFfmpeg = path.join(tmpRoot, "ffmpeg");
+    const fakeFfmpeg = path.join(tmpRoot, "fake-ffmpeg.mjs");
+    const binDir = path.join(tmpRoot, "cache-bin");
 
     fs.writeFileSync(
       fakeYtDlp,
-      `#!/usr/bin/env node
-import fs from "node:fs";
+      `import fs from "node:fs";
 import path from "node:path";
 
 const args = process.argv.slice(2);
@@ -134,9 +138,13 @@ if (args.includes("--dump-single-json")) {
 }
 const pIdx = args.indexOf("-P");
 const outDir = pIdx !== -1 ? args[pIdx + 1] : process.cwd();
-const tempPath = args[args.lastIndexOf("-P") + 1];
-if (!tempPath.startsWith("temp:") || path.relative(outDir, tempPath.slice(5)).split(path.sep)[0] !== "..") {
-  throw new Error("Expected a temporary directory outside the media output directory");
+const tempArg = args[args.lastIndexOf("-P") + 1];
+if (!tempArg.startsWith("temp:")) {
+  throw new Error("Expected temp: path flag");
+}
+const tempDir = tempArg.slice(5);
+if (path.resolve(tempDir).startsWith(path.resolve(outDir) + path.sep)) {
+  throw new Error("Expected temporary directory outside media output directory");
 }
 const isMp3 = args.includes("mp3");
 const ext = isMp3 ? "mp3" : "mp4";
@@ -151,16 +159,17 @@ process.stdout.write("__YTSAVE_FILE__" + outFile + "\\tabc123\\tMock Video Title
       { mode: 0o755 }
     );
 
-    fs.writeFileSync(fakeFfmpeg, "#!/bin/sh\necho 'ffmpeg version 6.1.1'\n", { mode: 0o755 });
+    fs.writeFileSync(fakeFfmpeg, `console.log("ffmpeg version 6.1.1");\n`, { mode: 0o755 });
 
     const workDir = path.join(tmpRoot, "user-workspace");
     fs.mkdirSync(workDir, { recursive: true });
     process.chdir(workDir);
 
     const progressEvents = [];
-    const dlResult = await downloadVideo("https://www.youtube.com/watch?v=abc123", {
+    const dlResult = await downloadVideo("https://www.youtube.com/watch?v=abc12345678", {
       format: "mp4",
       output: "./downloads",
+      binDir,
       ytDlpPath: fakeYtDlp,
       ffmpegPath: fakeFfmpeg,
       onProgress: (evt) => progressEvents.push(evt),
@@ -176,6 +185,7 @@ process.stdout.write("__YTSAVE_FILE__" + outFile + "\\tabc123\\tMock Video Title
     const plResult = await downloadPlaylist("https://www.youtube.com/playlist?list=PL999", {
       format: "mp3",
       output: "./music",
+      binDir,
       ytDlpPath: fakeYtDlp,
       ffmpegPath: fakeFfmpeg,
     });
@@ -183,7 +193,8 @@ process.stdout.write("__YTSAVE_FILE__" + outFile + "\\tabc123\\tMock Video Title
     assert.equal(plResult.format, "mp3");
     assert.ok(plResult.filePath.endsWith(".mp3"));
 
-    const info = await getVideoInfo("https://www.youtube.com/watch?v=abc123", {
+    const info = await getVideoInfo("https://www.youtube.com/watch?v=abc12345678", {
+      binDir,
       ytDlpPath: fakeYtDlp,
     });
     assert.equal(info.type, "video");
@@ -191,6 +202,211 @@ process.stdout.write("__YTSAVE_FILE__" + outFile + "\\tabc123\\tMock Video Title
     assert.deepEqual(info.availableResolutions, ["1080p", "720p"]);
   } finally {
     process.chdir(origCwd);
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("cancelling a yt-dlp download and re-running with the same format resumes from cached .part file", async () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ytsave-resume-mock-"));
+  try {
+    const fakeYtDlp = path.join(tmpRoot, "resumable-yt-dlp.mjs");
+    const fakeFfmpeg = path.join(tmpRoot, "fake-ffmpeg.mjs");
+    const binDir = path.join(tmpRoot, "cache-bin");
+    const outDir = path.join(tmpRoot, "output");
+    const logFile = path.join(tmpRoot, "invocations.jsonl");
+
+    // Mock yt-dlp that writes 5 chunks of 200 bytes into tempDir/.part and resumes from existing .part size
+    fs.writeFileSync(
+      fakeYtDlp,
+      `import fs from "node:fs";
+import path from "node:path";
+
+const args = process.argv.slice(2);
+const outDir = args[args.indexOf("-P") + 1];
+const tempDir = args[args.lastIndexOf("-P") + 1].slice(5);
+const isMp3 = args.includes("mp3");
+const ext = isMp3 ? "mp3" : "mp4";
+
+fs.mkdirSync(tempDir, { recursive: true });
+fs.mkdirSync(outDir, { recursive: true });
+
+const partFile = path.join(tempDir, "Resumable." + ext + ".part");
+let currentBytes = fs.existsSync(partFile) ? fs.statSync(partFile).size : 0;
+fs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ startBytes: currentBytes, ext }) + "\\n");
+
+const totalBytes = 1000;
+const step = 200;
+
+process.on("SIGINT", () => process.exit(130));
+
+while (currentBytes < totalBytes) {
+  fs.appendFileSync(partFile, "x".repeat(step));
+  currentBytes += step;
+  const pct = ((currentBytes / totalBytes) * 100).toFixed(1);
+  process.stdout.write("__YTSAVE_PROGRESS__ " + pct + "%|" + currentBytes + "|" + totalBytes + "|NA|1000|1|Resumable|NA|NA\\n");
+  await new Promise((r) => setTimeout(r, 35));
+}
+
+const finalFile = path.join(outDir, "Resumable." + ext);
+fs.renameSync(partFile, finalFile);
+process.stdout.write("__YTSAVE_FILE__" + finalFile + "\\tvid99999999\\tResumable\\t60\\t" + ext + "\\n");
+`,
+      { mode: 0o755 }
+    );
+    fs.writeFileSync(fakeFfmpeg, `console.log("ffmpeg version 6.1.1");\n`, { mode: 0o755 });
+
+    // Run 1: cancel at >= 400 bytes
+    const abort = new AbortController();
+    await assert.rejects(
+      downloadVideo("https://www.youtube.com/watch?v=vid99999999", {
+        format: "mp3",
+        output: outDir,
+        binDir,
+        ytDlpPath: fakeYtDlp,
+        ffmpegPath: fakeFfmpeg,
+        signal: abort.signal,
+        onProgress: (evt) => {
+          if (evt.downloadedBytes >= 400) {
+            abort.abort();
+          }
+        },
+      }),
+      { name: "AbortError" }
+    );
+
+    // Output directory must not contain incomplete files
+    assert.deepEqual(fs.readdirSync(outDir), []);
+
+    // Run 2: same video (via short youtu.be link) and same format ("mp3") -> resumes from >= 400 bytes!
+    const res = await downloadVideo("https://youtu.be/vid99999999", {
+      format: "mp3",
+      output: outDir,
+      binDir,
+      ytDlpPath: fakeYtDlp,
+      ffmpegPath: fakeFfmpeg,
+    });
+
+    assert.equal(fs.existsSync(res.filePath), true);
+    assert.equal(fs.statSync(res.filePath).size, 1000);
+
+    const invocations = fs
+      .readFileSync(logFile, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    assert.equal(invocations.length, 2);
+    assert.equal(invocations[0].startBytes, 0);
+    assert.ok(
+      invocations[1].startBytes >= 400,
+      `Expected second run to resume from >= 400 bytes, got ${invocations[1].startBytes}`
+    );
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("executeYtDlp supports PauseController across both native POSIX suspend and Windows respawn strategies", async () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ytsave-pause-mock-"));
+  try {
+    const fakeYtDlp = path.join(tmpRoot, "pausable-yt-dlp.mjs");
+    fs.writeFileSync(
+      fakeYtDlp,
+      `import fs from "node:fs";
+import path from "node:path";
+
+const [tempDir, outDir] = process.argv.slice(2);
+fs.mkdirSync(tempDir, { recursive: true });
+fs.mkdirSync(outDir, { recursive: true });
+
+const partFile = path.join(tempDir, "video.mp4.part");
+let bytes = fs.existsSync(partFile) ? fs.statSync(partFile).size : 0;
+const total = 800;
+
+process.on("SIGINT", () => process.exit(130));
+
+while (bytes < total) {
+  fs.appendFileSync(partFile, "a".repeat(200));
+  bytes += 200;
+  const pct = ((bytes / total) * 100).toFixed(1);
+  process.stdout.write("__YTSAVE_PROGRESS__ " + pct + "%|" + bytes + "|" + total + "|NA|1000|1|Pausable|NA|NA\\n");
+  await new Promise((r) => setTimeout(r, 30));
+}
+
+const outFile = path.join(outDir, "video.mp4");
+fs.renameSync(partFile, outFile);
+process.stdout.write("__YTSAVE_FILE__" + outFile + "\\tid1\\tPausable\\t30\\tmp4\\n");
+`,
+      { mode: 0o755 }
+    );
+
+    for (const strategy of ["default", "respawn"]) {
+      const tempDir = path.join(tmpRoot, `temp-${strategy}`);
+      const outDir = path.join(tmpRoot, `out-${strategy}`);
+      const pauseController = new PauseController();
+      let pausedOnce = false;
+      let resumedOnce = false;
+      let bytesWhilePaused = 0;
+
+      const result = await executeYtDlp(fakeYtDlp, [tempDir, outDir], {
+        cwd: tmpRoot,
+        pauseController,
+        suspendStrategy: strategy === "respawn" ? "respawn" : undefined,
+        onProgress: (evt) => {
+          if (!pausedOnce && evt.downloadedBytes >= 200) {
+            pausedOnce = true;
+            pauseController.pause();
+            bytesWhilePaused = evt.downloadedBytes;
+            setTimeout(() => {
+              resumedOnce = true;
+              pauseController.resume();
+            }, 90);
+          }
+        },
+      });
+
+      assert.equal(pausedOnce, true);
+      assert.equal(resumedOnce, true);
+      assert.ok(bytesWhilePaused >= 200);
+      assert.equal(result.files.length, 1);
+      assert.equal(fs.statSync(result.files[0].filePath).size, 800);
+    }
+
+    // Verify cancelling while paused cleanly rejects with AbortError without hanging and keeps .part resumable
+    for (const strategy of ["default", "respawn"]) {
+      const tempDir = path.join(tmpRoot, `cancel-paused-temp-${strategy}`);
+      const outDir = path.join(tmpRoot, `cancel-paused-out-${strategy}`);
+      const pauseController = new PauseController();
+      const abortController = new AbortController();
+
+      await assert.rejects(
+        executeYtDlp(fakeYtDlp, [tempDir, outDir], {
+          cwd: tmpRoot,
+          pauseController,
+          signal: abortController.signal,
+          suspendStrategy: strategy === "respawn" ? "respawn" : undefined,
+          onProgress: (evt) => {
+            if (evt.downloadedBytes >= 200 && !pauseController.paused) {
+              pauseController.pause();
+              setTimeout(() => abortController.abort(), 50);
+            }
+          },
+        }),
+        { name: "AbortError" }
+      );
+
+      const partPath = path.join(tempDir, "video.mp4.part");
+      assert.equal(fs.existsSync(partPath), true);
+      assert.ok(fs.statSync(partPath).size >= 200 && fs.statSync(partPath).size < 800);
+
+      // Re-run resumes from the preserved .part file and finishes the remaining bytes
+      const resumed = await executeYtDlp(fakeYtDlp, [tempDir, outDir], {
+        cwd: tmpRoot,
+        suspendStrategy: strategy === "respawn" ? "respawn" : undefined,
+      });
+      assert.equal(resumed.files.length, 1);
+      assert.equal(fs.statSync(resumed.files[0].filePath).size, 800);
+    }
+  } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });

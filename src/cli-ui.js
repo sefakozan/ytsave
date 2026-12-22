@@ -1,5 +1,6 @@
 import readline from "node:readline";
 import { stripVTControlCharacters } from "node:util";
+import { createAbortError } from "./process.js";
 import { parseMediaUrl } from "./url.js";
 
 const isColorEnabled =
@@ -78,7 +79,7 @@ export function truncateText(text, maxLen) {
 function renderBar(percent, width) {
   if (!Number.isFinite(percent)) return style.dim("░".repeat(width));
   const clamped = Math.min(100, Math.max(0, percent));
-  const steps = Math.round(clamped / 100 * width * 8);
+  const steps = Math.round((clamped / 100) * width * 8);
   const full = Math.floor(steps / 8);
   const edge = ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉"][steps % 8];
   return progressGreen("█".repeat(full) + edge) + style.dim("░".repeat(width - full - edge.length));
@@ -86,31 +87,59 @@ function renderBar(percent, width) {
 
 /**
  * Terminal progress renderer for binary setup and media downloads.
- * Automatically degrades cleanly in non-TTY or `--quiet` environments.
+ * Displays keyboard shortcut hints (`Space` to pause/resume, `Ctrl+C`/`Control+C` to cancel)
+ * and degrades cleanly in non-TTY or `--quiet` environments.
  */
 export class ProgressReporter {
   /**
-   * @param {{quiet?: boolean, stream?: NodeJS.WriteStream, showCancelHint?: boolean}} [options]
+   * @param {{
+   *   quiet?: boolean,
+   *   stream?: NodeJS.WriteStream,
+   *   showCancelHint?: boolean,
+   *   showPauseHint?: boolean
+   * }} [options]
    */
   constructor(options = {}) {
     this.quiet = Boolean(options.quiet);
     this.stream = options.stream || process.stderr;
     this.isTTY = Boolean(this.stream.isTTY) && process.env.TERM !== "dumb";
     const cancelKey = process.platform === "darwin" ? "Control+C" : "Ctrl+C";
-    this.cancelHint = options.showCancelHint ? `${cancelKey} to cancel` : "";
+    this.showCancelHint = Boolean(options.showCancelHint);
+    this.showPauseHint = Boolean(options.showPauseHint ?? options.showCancelHint);
+    this.cancelHint = this.showCancelHint ? `${cancelKey} to cancel` : "";
+    this.paused = false;
     this.activeLines = 0;
     this.lastItem = null;
     this.lastPhase = null;
     this.lastDraw = -Infinity;
+    this.lastProgressEvent = null;
     this.seenSetupBinaries = new Set();
     /** @type {Map<string, {downloadedBytes: number, totalBytes: number | null}>} */
     this.setupProgressMap = new Map();
   }
 
+  /**
+   * Return the visible hint lines that fit within `cols` columns.
+   * @param {number} cols
+   * @returns {string[]}
+   */
+  getHintLines(cols) {
+    const hints = [];
+    if (this.showPauseHint) {
+      const pauseHint = this.paused ? "Space to resume" : "Space to pause/resume";
+      if (pauseHint.length <= cols) hints.push(pauseHint);
+    }
+    if (this.cancelHint && this.cancelHint.length <= cols) {
+      hints.push(this.cancelHint);
+    }
+    return hints;
+  }
+
   clearLine() {
     if (!this.isTTY || !this.activeLines) return;
-    const previousRow = this.activeLines === 3 ? "\x1b[2A\r\x1b[2K" : "";
-    this.stream.write(`\r\x1b[2K${previousRow}`);
+    const extraRows = this.activeLines - 1;
+    const clearUp = extraRows > 0 ? "\x1b[1A\r\x1b[2K".repeat(extraRows) : "";
+    this.stream.write(`\r\x1b[2K${clearUp}`);
     this.activeLines = 0;
   }
 
@@ -124,15 +153,80 @@ export class ProgressReporter {
     if (this.quiet || !this.isTTY) return;
     const cols = Math.max(1, (this.stream.columns || 80) - 1);
     const plain = stripVTControlCharacters(text);
-    let output = text;
-    if (plain.length > cols) {
-      output = truncateText(plain, cols);
+    const output = plain.length > cols ? truncateText(plain, cols) : text;
+    const hints = this.getHintLines(cols);
+    const prevExtra = this.activeLines > 0 ? this.activeLines - 1 : 0;
+    const clearPrev =
+      prevExtra > 0 ? `\r\x1b[2K${"\x1b[1A\r\x1b[2K".repeat(prevExtra)}` : "\r\x1b[2K";
+    const nextHint =
+      hints.length > 0
+        ? `\n\r\x1b[2K${hints.map((line) => `\n\r\x1b[2K${style.dim(line)}`).join("")}`
+        : "";
+    this.stream.write(`${clearPrev}${output}${nextHint}`);
+    this.activeLines = hints.length > 0 ? 2 + hints.length : 1;
+  }
+
+  /**
+   * Toggle paused visual indicator immediately upon user keypress.
+   * @param {boolean} paused
+   */
+  setPaused(paused) {
+    const next = Boolean(paused);
+    if (this.paused === next) return;
+    this.paused = next;
+    if (this.quiet || !this.isTTY) return;
+
+    if (this.lastProgressEvent) {
+      this.lastDraw = performance.now();
+      this.updateTransient(this.formatDownloadLine(this.lastProgressEvent));
+    } else if (this.paused) {
+      this.updateTransient(style.yellow("Paused"));
+    } else {
+      this.updateTransient(style.dim("Resuming…"));
     }
-    const hint = this.cancelHint.length <= cols ? this.cancelHint : "";
-    const previousHint = this.activeLines === 3 ? "\r\x1b[2K\x1b[2A" : "";
-    const nextHint = hint ? `\n\r\x1b[2K\n\r\x1b[2K${style.dim(hint)}` : "";
-    this.stream.write(`${previousHint}\r\x1b[2K${output}${nextHint}`);
-    this.activeLines = hint ? 3 : 1;
+  }
+
+  /**
+   * Format a download/postprocess progress event into a single status row.
+   * @param {Record<string, any>} evt
+   * @returns {string}
+   */
+  formatDownloadLine(evt) {
+    if (evt.phase === "processing") {
+      return this.paused
+        ? `${style.cyan("Preparing output…")}  ${style.yellow("Paused")}`
+        : style.cyan("Preparing output…");
+    }
+
+    const columns = this.stream.columns || 80;
+    const barWidth = Math.max(4, Math.min(24, columns - 7));
+    const percent = Number.isFinite(evt.percent) ? `${Math.round(evt.percent)}%` : "…";
+    const parts = [`${renderBar(evt.percent, barWidth)} ${percent.padStart(4)}`];
+    const downloaded = formatBytes(evt.downloadedBytes);
+    const total = formatBytes(evt.totalBytes);
+    const size = downloaded && total ? `${downloaded} / ${total}` : downloaded || total;
+    let width = barWidth + 5;
+
+    if (this.paused) {
+      for (const detail of [size, "Paused"].filter(Boolean)) {
+        if (width + detail.length + 2 >= columns) continue;
+        parts.push(detail === "Paused" ? style.yellow(detail) : style.dim(detail));
+        width += detail.length + 2;
+      }
+      return parts.join("  ");
+    }
+
+    const speed = formatBytes(evt.speedBytesPerSec);
+    const eta =
+      Number.isFinite(evt.etaSeconds) && evt.etaSeconds >= 0
+        ? `ETA ${formatDuration(evt.etaSeconds)}`
+        : "";
+    for (const detail of [size, speed && `${speed}/s`, eta].filter(Boolean)) {
+      if (width + detail.length + 2 >= columns) continue;
+      parts.push(style.dim(detail));
+      width += detail.length + 2;
+    }
+    return parts.join("  ");
   }
 
   /**
@@ -168,8 +262,7 @@ export class ProgressReporter {
         ? Math.min(100, Math.round((sumDownloaded / sumTotal) * 100))
         : evt.percent;
 
-    const label =
-      this.setupProgressMap.size > 1 ? "media tools" : evt.binary;
+    const label = this.setupProgressMap.size > 1 ? "media tools" : evt.binary;
     const bar = renderBar(combinedPercent, 20);
     const pct =
       combinedPercent !== null ? `${String(combinedPercent).padStart(3, " ")}%` : " ...";
@@ -177,9 +270,10 @@ export class ProgressReporter {
       allHaveTotals && sumTotal > 0
         ? `${formatBytes(sumDownloaded)} / ${formatBytes(sumTotal)}`
         : formatBytes(sumDownloaded);
+    const suffix = this.paused ? `  ${style.yellow("Paused")}` : `  ${style.dim(sizeInfo)}`;
 
     this.updateTransient(
-      `${style.cyan("Setup")}  Preparing ${style.bold(label.padEnd(11, " "))} ${bar} ${pct}  ${style.dim(sizeInfo)}`
+      `${style.cyan("Setup")}  Preparing ${style.bold(label.padEnd(11, " "))} ${bar} ${pct}${suffix}`
     );
   }
 
@@ -200,16 +294,21 @@ export class ProgressReporter {
   onDownloadProgress(evt) {
     if (this.quiet) return;
 
-    const title = stripVTControlCharacters(evt.title || "").replace(/[\x00-\x1f\x7f-\x9f]/g, " ").trim();
+    const title = stripVTControlCharacters(evt.title || "")
+      .replace(/[\x00-\x1f\x7f-\x9f]/g, " ")
+      .trim();
     const position = evt.playlistIndex;
     const item = title ? JSON.stringify([position, title]) : this.lastItem;
     const changedItem = evt.phase !== "processing" && item !== this.lastItem;
     if (changedItem) {
       this.lastItem = item;
-      const prefix = position ? `[${position}${evt.playlistCount ? `/${evt.playlistCount}` : ""}] ` : "";
+      const prefix = position
+        ? `[${position}${evt.playlistCount ? `/${evt.playlistCount}` : ""}] `
+        : "";
       this.writeLine(`${style.dim(prefix)}${style.bold(title)}`);
     }
 
+    this.lastProgressEvent = evt;
     if (!this.isTTY) return;
 
     const now = performance.now();
@@ -217,31 +316,71 @@ export class ProgressReporter {
     this.lastPhase = evt.phase;
     this.lastDraw = now;
 
-    if (evt.phase === "processing") {
-      this.updateTransient(style.cyan("Preparing output…"));
-      return;
-    }
-
-    const columns = this.stream.columns || 80;
-    const barWidth = Math.max(4, Math.min(24, columns - 7));
-    const percent = Number.isFinite(evt.percent) ? `${Math.round(evt.percent)}%` : "…";
-    const parts = [`${renderBar(evt.percent, barWidth)} ${percent.padStart(4)}`];
-    const downloaded = formatBytes(evt.downloadedBytes);
-    const total = formatBytes(evt.totalBytes);
-    const size = downloaded && total ? `${downloaded} / ${total}` : downloaded || total;
-    const speed = formatBytes(evt.speedBytesPerSec);
-    const eta = Number.isFinite(evt.etaSeconds) && evt.etaSeconds >= 0 ? `ETA ${formatDuration(evt.etaSeconds)}` : "";
-    let width = barWidth + 5;
-    for (const detail of [size, speed && `${speed}/s`, eta].filter(Boolean)) {
-      if (width + detail.length + 2 >= columns) continue;
-      parts.push(style.dim(detail));
-      width += detail.length + 2;
-    }
-    this.updateTransient(parts.join("  "));
+    this.updateTransient(this.formatDownloadLine(evt));
   }
 
   done() {
     this.clearLine();
+  }
+}
+
+/**
+ * Attach raw terminal keyboard controls during an interactive CLI download:
+ * - `Space` toggles pause/resume via `pauseController`.
+ * - `Ctrl+C` (`Control+C`) invokes `onCancel`.
+ * Safely restores terminal raw mode and pauses `input` when detached.
+ *
+ * @param {{
+ *   input?: NodeJS.ReadStream,
+ *   pauseController: import("./process.js").PauseController,
+ *   onCancel: () => void,
+ *   enabled?: boolean
+ * }} params
+ * @returns {{attached: boolean, detach: () => void}}
+ */
+export function attachDownloadKeyControls(params) {
+  const input = params.input || process.stdin;
+  const enabled = params.enabled !== false;
+
+  if (!enabled || !input?.isTTY || typeof input.setRawMode !== "function") {
+    return { attached: false, detach: () => {} };
+  }
+
+  let active = true;
+  const wasRaw = Boolean(input.isRaw);
+
+  const detach = () => {
+    if (!active) return;
+    active = false;
+    input.removeListener("keypress", onKeypress);
+    try {
+      input.setRawMode(wasRaw);
+    } catch {
+      // ignore if stream closed
+    }
+    input.pause?.();
+  };
+
+  const onKeypress = (str, key = {}) => {
+    if (!active) return;
+    if (str === "\x03" || (key.ctrl && key.name === "c")) {
+      detach();
+      params.onCancel();
+      return;
+    }
+    if (str === " " || key.name === "space") {
+      params.pauseController.toggle();
+    }
+  };
+
+  try {
+    readline.emitKeypressEvents(input);
+    input.setRawMode(true);
+    input.resume?.();
+    input.on("keypress", onKeypress);
+    return { attached: true, detach };
+  } catch {
+    return { attached: false, detach: () => {} };
   }
 }
 
@@ -264,9 +403,7 @@ export async function promptText(label, options = {}) {
       const answer = await new Promise((resolve, reject) => {
         const onSigInt = () => {
           rl.close();
-          const err = new Error("Cancelled by user");
-          err.name = "AbortError";
-          reject(err);
+          reject(createAbortError("Cancelled by user"));
         };
         rl.once("SIGINT", onSigInt);
         rl.question(`${style.cyan("?")} ${style.bold(label)}${hint}: `, (val) => {
@@ -301,7 +438,11 @@ export async function promptText(label, options = {}) {
  * @returns {Promise<T>}
  */
 export async function promptSelect(label, choices, initialIndex = 0) {
-  if (!process.stdin.isTTY || !process.stdout.isTTY || typeof process.stdin.setRawMode !== "function") {
+  if (
+    !process.stdin.isTTY ||
+    !process.stdout.isTTY ||
+    typeof process.stdin.setRawMode !== "function"
+  ) {
     process.stdout.write(`${style.cyan("?")} ${style.bold(label)}\n`);
     choices.forEach((choice, idx) => {
       const hint = choice.hint ? ` ${style.dim(`- ${choice.hint}`)}` : "";
@@ -324,6 +465,10 @@ export async function promptSelect(label, choices, initialIndex = 0) {
     let selected = initialIndex;
     let renderedLines = 0;
 
+    const showCursor = () => {
+      process.stdout.write("\x1b[?25h");
+    };
+
     const render = () => {
       if (renderedLines > 0) {
         process.stdout.write(`\x1b[${renderedLines}A`);
@@ -334,7 +479,9 @@ export async function promptSelect(label, choices, initialIndex = 0) {
       choices.forEach((choice, idx) => {
         const active = idx === selected;
         const pointer = active ? style.cyan(">") : " ";
-        const title = active ? style.cyan(style.bold(`${idx + 1}. ${choice.label}`)) : `${idx + 1}. ${choice.label}`;
+        const title = active
+          ? style.cyan(style.bold(`${idx + 1}. ${choice.label}`))
+          : `${idx + 1}. ${choice.label}`;
         const hint = choice.hint ? `  ${style.dim(choice.hint)}` : "";
         lines.push(`\x1b[2K  ${pointer} ${title}${hint}`);
       });
@@ -343,6 +490,7 @@ export async function promptSelect(label, choices, initialIndex = 0) {
     };
 
     const cleanup = () => {
+      process.removeListener("exit", showCursor);
       process.stdin.removeListener("keypress", onKeypress);
       try {
         process.stdin.setRawMode(false);
@@ -350,7 +498,7 @@ export async function promptSelect(label, choices, initialIndex = 0) {
         // ignore
       }
       process.stdin.pause();
-      process.stdout.write("\x1b[?25h");
+      showCursor();
     };
 
     const confirmSelection = () => {
@@ -370,12 +518,10 @@ export async function promptSelect(label, choices, initialIndex = 0) {
     };
 
     const onKeypress = (str, key = {}) => {
-      if (key.ctrl && key.name === "c") {
+      if (str === "\x03" || (key.ctrl && key.name === "c")) {
         cleanup();
         process.stdout.write("\n");
-        const err = new Error("Cancelled by user");
-        err.name = "AbortError";
-        reject(err);
+        reject(createAbortError("Cancelled by user"));
         return;
       }
       if (key.name === "up" || key.name === "k") {
@@ -402,6 +548,7 @@ export async function promptSelect(label, choices, initialIndex = 0) {
     };
 
     readline.emitKeypressEvents(process.stdin);
+    process.on("exit", showCursor);
     process.stdout.write("\x1b[?25l");
     process.stdin.setRawMode(true);
     process.stdin.resume();
@@ -438,10 +585,13 @@ export async function runInteractiveWizard(version) {
 
   let playlist = parsedUrl.isPurePlaylist;
   if (!parsedUrl.isPurePlaylist && parsedUrl.hasListParam) {
-    playlist = await promptSelect("This link belongs to a playlist. What would you like to download?", [
-      { label: "Single video only", hint: "Download only the linked video", value: false },
-      { label: "Entire playlist", hint: "Download all videos in the list", value: true },
-    ]);
+    playlist = await promptSelect(
+      "This link belongs to a playlist. What would you like to download?",
+      [
+        { label: "Single video only", hint: "Download only the linked video", value: false },
+        { label: "Entire playlist", hint: "Download all videos in the list", value: true },
+      ]
+    );
   }
 
   const format = await promptSelect("Output format", [

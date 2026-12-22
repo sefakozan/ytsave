@@ -9,6 +9,7 @@ const expectedExports = [
   "updateBinaries",
   "getBinaryStatus",
   "parseMediaUrl",
+  "PauseController",
 ];
 
 for (const name of expectedExports) {

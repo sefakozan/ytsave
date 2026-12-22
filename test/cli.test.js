@@ -1,11 +1,13 @@
-import { ProgressReporter } from "../src/cli-ui.js";
-import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
+import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { parseCliArgs } from "../bin/ytsave.js";
+import { attachDownloadKeyControls, ProgressReporter } from "../src/cli-ui.js";
+import { PauseController } from "../src/index.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const cliPath = path.resolve(__dirname, "..", "bin", "ytsave.js");
@@ -76,43 +78,126 @@ test("CLI executable responds to --version, --help, and doctor cleanly", () => {
   const help = spawnSync(process.execPath, [cliPath, "--help"], { encoding: "utf8" });
   assert.equal(help.status, 0);
   assert.match(help.stdout, /Usage:/);
+  assert.match(help.stdout, /Space\s+Pause or resume/);
 
   const doc = spawnSync(process.execPath, [cliPath, "doctor"], { encoding: "utf8" });
   assert.equal(doc.status, 0);
   assert.match(doc.stdout, /ytsave environment diagnostics/);
 });
 
-test("TTY progress displays playlist position and fractional blocks at narrow widths", (t) => {
+test("TTY progress displays Space pause/resume hint above cancel hint and updates on pause", (t) => {
   const previousTerm = process.env.TERM;
   process.env.TERM = "xterm-256color";
   t.after(() => {
     if (previousTerm === undefined) delete process.env.TERM;
     else process.env.TERM = previousTerm;
   });
+
   const output = [];
   const stream = { isTTY: true, columns: 39, write: (text) => output.push(text) };
   const reporter = new ProgressReporter({ stream, showCancelHint: true });
   const progress = {
-    phase: "downloading", percent: 51, title: "\x1b[31mSame title\x1b[0m",
-    playlistIndex: 1, playlistCount: 2, downloadedBytes: 1024,
-    totalBytes: 2048, speedBytesPerSec: 1024, etaSeconds: 1,
+    phase: "downloading",
+    percent: 51,
+    title: "\x1b[31mSame title\x1b[0m",
+    playlistIndex: 1,
+    playlistCount: 2,
+    downloadedBytes: 1024,
+    totalBytes: 2048,
+    speedBytesPerSec: 1024,
+    etaSeconds: 1,
   };
+
   reporter.onDownloadProgress(progress);
   reporter.onDownloadProgress({ ...progress, playlistIndex: 2 });
-  reporter.onDownloadProgress({ ...progress, phase: "processing", playlistIndex: null });
-  reporter.done();
-  assert.match(output.join(""), /\[1\/2\] Same title/);
-  assert.match(output.join(""), /\[2\/2\] Same title/);
-  assert.match(output.join(""), /█+[▏▎▍▌▋▊▉]░+\s+51%/);
-  assert.match(output.join(""), /Preparing output/);
+
   const cancelKey = process.platform === "darwin" ? "Control+C" : "Ctrl+C";
-  assert.ok(output.some((line) => line.includes(`\n\r\x1b[2K\n\r\x1b[2K${cancelKey} to cancel`)));
-  assert.equal(output.at(-1), "\r\x1b[2K\x1b[2A\r\x1b[2K");
+  const combined = output.join("");
+  assert.match(combined, /\[1\/2\] Same title/);
+  assert.match(combined, /\[2\/2\] Same title/);
+  assert.match(combined, /█+[▏▎▍▌▋▊▉]░+\s+51%/);
+
+  // Verify Space pause/resume hint appears directly above Control+C / Ctrl+C to cancel
+  assert.ok(
+    output.some((line) =>
+      line.includes(
+        `\n\r\x1b[2K\n\r\x1b[2KSpace to pause/resume\n\r\x1b[2K${cancelKey} to cancel`
+      )
+    )
+  );
+
+  // Pause and verify status + updated Space hint
+  output.length = 0;
+  reporter.setPaused(true);
+  assert.match(output.join(""), /Paused/);
+  assert.ok(
+    output.some((line) =>
+      line.includes(`\n\r\x1b[2K\n\r\x1b[2KSpace to resume\n\r\x1b[2K${cancelKey} to cancel`)
+    )
+  );
+
+  // Resume and transition to processing
+  output.length = 0;
+  reporter.setPaused(false);
+  reporter.onDownloadProgress({ ...progress, phase: "processing", playlistIndex: null });
+  assert.match(output.join(""), /Preparing output/);
+
+  reporter.done();
+  assert.equal(output.at(-1), "\r\x1b[2K\x1b[1A\r\x1b[2K\x1b[1A\r\x1b[2K\x1b[1A\r\x1b[2K");
+
+  // Narrow width hides hints cleanly without wrapping
   output.length = 0;
   stream.columns = 12;
   reporter.onDownloadProgress(progress);
   assert.ok(output.some((line) => line.includes("51%")));
-  assert.ok(output.every((line) => !line.includes("to cancel")));
+  assert.ok(output.every((line) => !line.includes("to cancel") && !line.includes("Space to")));
   reporter.done();
   assert.equal(output.at(-1), "\r\x1b[2K");
+});
+
+test("attachDownloadKeyControls toggles PauseController on Space and cancels on Ctrl+C", () => {
+  class MockTtyInput extends EventEmitter {
+    isTTY = true;
+    isRaw = false;
+    paused = false;
+    setRawMode(mode) {
+      this.isRaw = Boolean(mode);
+    }
+    resume() {
+      this.paused = false;
+    }
+    pause() {
+      this.paused = true;
+    }
+  }
+
+  const input = new MockTtyInput();
+  const pauseController = new PauseController();
+  let cancelled = false;
+
+  const controls = attachDownloadKeyControls({
+    input,
+    pauseController,
+    onCancel: () => {
+      cancelled = true;
+    },
+  });
+
+  assert.equal(controls.attached, true);
+  assert.equal(input.isRaw, true);
+  assert.equal(pauseController.paused, false);
+
+  // Press Space -> paused
+  input.emit("keypress", " ", { name: "space" });
+  assert.equal(pauseController.paused, true);
+
+  // Press Space again -> resumed
+  input.emit("keypress", " ", { name: "space" });
+  assert.equal(pauseController.paused, false);
+
+  // Press Ctrl+C -> cancels and restores terminal state
+  input.emit("keypress", "\x03", { name: "c", ctrl: true });
+  assert.equal(cancelled, true);
+  assert.equal(input.isRaw, false);
+  assert.equal(input.paused, true);
 });

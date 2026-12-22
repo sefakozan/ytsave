@@ -18,4 +18,6 @@ export {
   getBinDir,
 } from "./binaries.js";
 
+export { PauseController } from "./process.js";
+
 export { parseMediaUrl } from "./url.js";

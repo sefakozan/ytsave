@@ -18,6 +18,15 @@ export type VideoQuality =
 export type AudioQuality = "best" | "320k" | "256k" | "192k" | "128k" | "worst";
 export type MediaQuality = VideoQuality | AudioQuality;
 
+export class PauseController {
+  readonly paused: boolean;
+  pause(): boolean;
+  resume(): boolean;
+  toggle(): boolean;
+  onChange(listener: (paused: boolean) => void): () => void;
+  waitIfPaused(signal?: AbortSignal): Promise<void>;
+}
+
 export interface SetupProgressEvent {
   binary: "yt-dlp" | "ffmpeg" | "ffprobe" | string;
   downloadedBytes: number;
@@ -86,6 +95,8 @@ export interface DownloadOptions {
   binDir?: string;
   /** AbortSignal to cancel an active download. */
   signal?: AbortSignal;
+  /** Controller to pause and resume an active download. */
+  pauseController?: PauseController;
   /** Progress callback invoked during media download and post-processing. */
   onProgress?: (event: DownloadProgressEvent) => void;
   /** Progress callback invoked during first-time binary provisioning. */
@@ -165,6 +176,7 @@ export interface BinaryEnsureOptions {
   needFfmpeg?: boolean;
   forceDownload?: boolean;
   signal?: AbortSignal;
+  pauseController?: PauseController;
   onSetupProgress?: (event: SetupProgressEvent) => void;
 }
 
@@ -236,6 +248,7 @@ export function ensureFfmpeg(options?: BinaryEnsureOptions): Promise<{
 export function updateBinaries(options?: {
   binDir?: string;
   signal?: AbortSignal;
+  pauseController?: PauseController;
   onSetupProgress?: (event: SetupProgressEvent) => void;
 }): Promise<{
   ytDlpPath: string;

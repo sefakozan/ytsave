@@ -7,9 +7,11 @@ import http from "node:http";
 import https from "node:https";
 import os from "node:os";
 import path from "node:path";
-import { pipeline } from "node:stream/promises";
 import { Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { fileURLToPath } from "node:url";
 import { createGunzip } from "node:zlib";
+import { createAbortError, resolveSpawnCommand, terminateChildProcess } from "./process.js";
 
 const YTDLP_RELEASE_BASE = "https://github.com/yt-dlp/yt-dlp/releases/latest/download";
 const FFMPEG_RELEASE_TAG = "b6.1.1";
@@ -20,6 +22,21 @@ const FFMPEG_RELEASE_BASE = `https://github.com/eugeneware/ffmpeg-static/release
  * ytsave prefers downloading a fresh standalone managed binary.
  */
 const MIN_SYSTEM_YTDLP_YEAR = 2026;
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+let cachedPackageVersion = null;
+
+export function getPackageVersion() {
+  if (cachedPackageVersion) return cachedPackageVersion;
+  try {
+    const pkgPath = path.resolve(__dirname, "..", "package.json");
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+    cachedPackageVersion = pkg.version || "3.2.0";
+  } catch {
+    cachedPackageVersion = "3.2.0";
+  }
+  return cachedPackageVersion;
+}
 
 /**
  * Pinned SHA-256 digests for immutable eugeneware/ffmpeg-static b6.1.1 compressed assets.
@@ -216,7 +233,7 @@ export async function computeFileSha256(filePath) {
 /**
  * Execute a binary quickly to retrieve stdout (e.g., `--version`) or return null if unavailable.
  * @param {string} command
- * @param {string[]} args
+ * @param {string[]} [args]
  * @param {number} [timeoutMs]
  * @returns {Promise<string | null>}
  */
@@ -232,9 +249,10 @@ export function probeCommand(command, args = ["--version"], timeoutMs = 30000) {
       }
     };
 
+    const resolved = resolveSpawnCommand(command, args);
     let child;
     try {
-      child = spawn(command, args, {
+      child = spawn(resolved.file, resolved.args, {
         stdio: ["ignore", "pipe", "ignore"],
         shell: false,
         windowsHide: true,
@@ -245,13 +263,11 @@ export function probeCommand(command, args = ["--version"], timeoutMs = 30000) {
     }
 
     const timer = setTimeout(() => {
-      try {
-        child.kill("SIGKILL");
-      } catch {
-        // ignore
-      }
-      finish(null);
+      terminateChildProcess(child, { useGroup: false, gracefulSignal: "SIGKILL" }).finally(() => {
+        finish(null);
+      });
     }, timeoutMs);
+    timer.unref?.();
 
     child.stdout.on("data", (d) => {
       if (stdout.length < 4096) stdout += d.toString("utf8");
@@ -268,7 +284,9 @@ export function probeCommand(command, args = ["--version"], timeoutMs = 30000) {
 }
 
 /**
- * Locate an executable on the system PATH.
+ * Locate a native executable on the system PATH.
+ * On Windows, restricts to native PE extensions (`.exe`, `.com`) so `spawn(..., { shell: false })`
+ * never triggers `EINVAL` on `.cmd`/`.bat` shims or exposes shell metacharacter parsing.
  * @param {string} binaryBaseName e.g. "yt-dlp", "ffmpeg", "ffprobe"
  * @returns {string | null}
  */
@@ -277,9 +295,7 @@ export function findOnPath(binaryBaseName) {
   if (!pathEnv) return null;
 
   const isWin = process.platform === "win32";
-  const extensions = isWin
-    ? (process.env.PATHEXT || ".EXE;.CMD;.BAT").split(";").filter(Boolean)
-    : [""];
+  const extensions = isWin ? [".exe", ".EXE", ".com", ".COM"] : [""];
 
   const dirs = pathEnv.split(path.delimiter).filter(Boolean);
   for (const dir of dirs) {
@@ -299,6 +315,28 @@ export function findOnPath(binaryBaseName) {
     }
   }
   return null;
+}
+
+/**
+ * Resolve a custom ffmpeg path that may point either to an executable file or to its parent directory.
+ * @param {string} customPath
+ * @returns {{ffmpegPath: string, ffprobePath: string | null, ffmpegDir: string}}
+ */
+function resolveCustomFfmpeg(customPath) {
+  const resolved = path.resolve(customPath);
+  if (!fs.existsSync(resolved)) {
+    throw new Error(`Configured ffmpeg binary does not exist: ${resolved}`);
+  }
+  const stat = fs.statSync(resolved);
+  const ffmpegDir = stat.isDirectory() ? resolved : path.dirname(resolved);
+  const exe = process.platform === "win32" ? ".exe" : "";
+  const ffmpegPath = stat.isDirectory() ? path.join(resolved, `ffmpeg${exe}`) : resolved;
+  const ffprobeCandidate = path.join(ffmpegDir, `ffprobe${exe}`);
+  return {
+    ffmpegPath,
+    ffprobePath: fs.existsSync(ffprobeCandidate) ? ffprobeCandidate : null,
+    ffmpegDir,
+  };
 }
 
 /**
@@ -325,7 +363,6 @@ function requestStreamOnce(url, options = {}) {
           dns.lookup(hostname, lookupOpts, cb);
           return;
         }
-        // Prefer IPv4 records first when available to avoid broken IPv6 tunnels, and rotate by attempt
         const v4 = addresses.filter((a) => a.family === 4);
         const pool = v4.length > 0 ? v4 : addresses;
         const chosen = pool[attempt % pool.length];
@@ -347,7 +384,7 @@ function requestStreamOnce(url, options = {}) {
       url,
       {
         headers: {
-          "User-Agent": "ytsave/3.0.1 (+https://github.com/sefakozan/ytsave)",
+          "User-Agent": `ytsave/${getPackageVersion()} (+https://github.com/sefakozan/ytsave)`,
           Accept: "*/*",
         },
         lookup,
@@ -409,9 +446,7 @@ async function withNetworkRetry(operation, options = {}) {
   let lastErr;
   for (let attempt = 0; attempt <= retries; attempt++) {
     if (options.signal?.aborted) {
-      const abortErr = new Error("Operation cancelled");
-      abortErr.name = "AbortError";
-      throw abortErr;
+      throw createAbortError("Operation cancelled");
     }
     try {
       return await operation(attempt);
@@ -460,15 +495,18 @@ async function fetchText(url, options = {}) {
  *   gunzip?: boolean,
  *   label: string,
  *   signal?: AbortSignal,
+ *   pauseController?: import("./process.js").PauseController,
  *   onProgress?: (event: {binary: string, downloadedBytes: number, totalBytes: number | null, percent: number | null}) => void
  * }} params
  */
 async function downloadVerifiedBinary(params) {
-  const { url, destPath, expectedSha256, gunzip = false, label, signal, onProgress } = params;
+  const { url, destPath, expectedSha256, gunzip = false, label, signal, pauseController, onProgress } =
+    params;
   await fsp.mkdir(path.dirname(destPath), { recursive: true });
 
   return withNetworkRetry(
     async (attempt) => {
+      await pauseController?.waitIfPaused(signal);
       const uniqueSuffix = `${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`;
       const tmpPath = `${destPath}.tmp.${uniqueSuffix}`;
 
@@ -486,21 +524,38 @@ async function downloadVerifiedBinary(params) {
         let downloadedBytes = 0;
         let lastEmit = 0;
 
+        const forwardChunk = (chunk, cb) => {
+          hash.update(chunk);
+          downloadedBytes += chunk.length;
+          if (onProgress) {
+            const now = Date.now();
+            if (now - lastEmit >= 120 || (totalBytes && downloadedBytes >= totalBytes)) {
+              lastEmit = now;
+              const percent = totalBytes
+                ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100))
+                : null;
+              onProgress({ binary: label, downloadedBytes, totalBytes, percent });
+            }
+          }
+          cb(null, chunk);
+        };
+
         const meter = new Transform({
           transform(chunk, _enc, cb) {
-            hash.update(chunk);
-            downloadedBytes += chunk.length;
-            if (onProgress) {
-              const now = Date.now();
-              if (now - lastEmit >= 120 || (totalBytes && downloadedBytes >= totalBytes)) {
-                lastEmit = now;
-                const percent = totalBytes
-                  ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100))
-                  : null;
-                onProgress({ binary: label, downloadedBytes, totalBytes, percent });
-              }
+            if (pauseController?.paused) {
+              res.setTimeout(0);
+              pauseController.waitIfPaused(signal).then(
+                () => {
+                  res.setTimeout(30000, () => {
+                    res.destroy(new Error(`Stream stalled for 30000ms: ${url}`));
+                  });
+                  forwardChunk(chunk, cb);
+                },
+                (err) => cb(err)
+              );
+              return;
             }
-            cb(null, chunk);
+            forwardChunk(chunk, cb);
           },
         });
 
@@ -587,7 +642,11 @@ function updateMetadata(binDir, patch) {
       await fsp.mkdir(binDir, { recursive: true });
       const current = await readMetadata(binDir);
       const merged = { ...current, ...patch };
-      await fsp.writeFile(path.join(binDir, "metadata.json"), JSON.stringify(merged, null, 2), "utf8");
+      await fsp.writeFile(
+        path.join(binDir, "metadata.json"),
+        JSON.stringify(merged, null, 2),
+        "utf8"
+      );
     })
     .catch(() => {});
   return metadataWriteChain;
@@ -615,6 +674,7 @@ export function isYtDlpVersionFresh(versionStr) {
  *   binDir?: string,
  *   forceDownload?: boolean,
  *   signal?: AbortSignal,
+ *   pauseController?: import("./process.js").PauseController,
  *   onSetupProgress?: (event: {binary: string, downloadedBytes: number, totalBytes: number | null, percent: number | null}) => void
  * }} [options]
  * @returns {Promise<{path: string, source: "custom" | "managed" | "system", version?: string}>}
@@ -657,13 +717,16 @@ export async function ensureYtDlp(options = {}) {
     const sumsMap = parseSha256Sums(sumsText);
     const expectedSha256 = sumsMap.get(targets.ytDlp.assetName);
     if (!expectedSha256) {
-      throw new Error(`Could not find SHA-256 checksum for ${targets.ytDlp.assetName} in official release manifest`);
+      throw new Error(
+        `Could not find SHA-256 checksum for ${targets.ytDlp.assetName} in official release manifest`
+      );
     }
 
-    if (fs.existsSync(managedPath)) {
+    if (isReadyBinaryFile(managedPath)) {
       const currentSha = await computeFileSha256(managedPath).catch(() => null);
       if (currentSha === expectedSha256) {
-        const ver = await probeCommand(managedPath, ["--version"]);
+        const meta = await readMetadata(binDir);
+        const ver = meta?.ytDlp?.version || (await probeCommand(managedPath, ["--version"]));
         if (ver) {
           return { path: managedPath, source: "managed", version: ver, upToDate: true };
         }
@@ -677,6 +740,7 @@ export async function ensureYtDlp(options = {}) {
       gunzip: false,
       label: "yt-dlp",
       signal: options.signal,
+      pauseController: options.pauseController,
       onProgress: options.onSetupProgress,
     });
 
@@ -703,6 +767,7 @@ export async function ensureYtDlp(options = {}) {
  *   binDir?: string,
  *   forceDownload?: boolean,
  *   signal?: AbortSignal,
+ *   pauseController?: import("./process.js").PauseController,
  *   onSetupProgress?: (event: {binary: string, downloadedBytes: number, totalBytes: number | null, percent: number | null}) => void
  * }} [options]
  * @returns {Promise<{ffmpegPath: string, ffprobePath: string | null, ffmpegDir: string, source: "custom" | "managed" | "system"}>}
@@ -710,19 +775,8 @@ export async function ensureYtDlp(options = {}) {
 export async function ensureFfmpeg(options = {}) {
   const customFfmpeg = options.ffmpegPath || process.env.YTSAVE_FFMPEG_PATH;
   if (customFfmpeg) {
-    const resolved = path.resolve(customFfmpeg);
-    if (!fs.existsSync(resolved)) {
-      throw new Error(`Configured ffmpeg binary does not exist: ${resolved}`);
-    }
-    const stat = fs.statSync(resolved);
-    const ffmpegDir = stat.isDirectory() ? resolved : path.dirname(resolved);
-    const exe = process.platform === "win32" ? ".exe" : "";
-    const ffmpegBin = stat.isDirectory() ? path.join(resolved, `ffmpeg${exe}`) : resolved;
-    const ffprobeCandidate = path.join(ffmpegDir, `ffprobe${exe}`);
     return {
-      ffmpegPath: ffmpegBin,
-      ffprobePath: fs.existsSync(ffprobeCandidate) ? ffprobeCandidate : null,
-      ffmpegDir,
+      ...resolveCustomFfmpeg(customFfmpeg),
       source: "custom",
     };
   }
@@ -748,8 +802,6 @@ export async function ensureFfmpeg(options = {}) {
   if (!options.forceDownload) {
     const sysFfmpeg = findOnPath("ffmpeg");
     const sysFfprobe = findOnPath("ffprobe");
-    // yt-dlp `--ffmpeg-location` locates both ffmpeg and ffprobe best when they share a directory
-    // or are both available on PATH.
     if (sysFfmpeg && sysFfprobe) {
       const ok = await probeCommand(sysFfmpeg, ["-version"]);
       if (ok) {
@@ -775,6 +827,7 @@ export async function ensureFfmpeg(options = {}) {
           gunzip: true,
           label: "ffmpeg",
           signal: options.signal,
+          pauseController: options.pauseController,
           onProgress: options.onSetupProgress,
         })
       );
@@ -789,6 +842,7 @@ export async function ensureFfmpeg(options = {}) {
           gunzip: true,
           label: "ffprobe",
           signal: options.signal,
+          pauseController: options.pauseController,
           onProgress: options.onSetupProgress,
         })
       );
@@ -827,6 +881,7 @@ export async function ensureFfmpeg(options = {}) {
  *   needFfmpeg?: boolean,
  *   forceDownload?: boolean,
  *   signal?: AbortSignal,
+ *   pauseController?: import("./process.js").PauseController,
  *   onSetupProgress?: (event: {binary: string, downloadedBytes: number, totalBytes: number | null, percent: number | null}) => void
  * }} [options]
  */
@@ -857,6 +912,7 @@ export async function ensureBinaries(options = {}) {
  * @param {{
  *   binDir?: string,
  *   signal?: AbortSignal,
+ *   pauseController?: import("./process.js").PauseController,
  *   onSetupProgress?: (event: {binary: string, downloadedBytes: number, totalBytes: number | null, percent: number | null}) => void
  * }} [options]
  */
@@ -896,21 +952,50 @@ export async function getBinaryStatus(options = {}) {
   const sysFfmpeg = findOnPath("ffmpeg");
   const sysFfprobe = findOnPath("ffprobe");
 
-  const activeYtDlpPath =
-    options.ytDlpPath ||
-    process.env.YTSAVE_YTDLP_PATH ||
-    (managedYtDlp && fs.existsSync(managedYtDlp) ? managedYtDlp : sysYtDlp);
+  const customYtDlp = options.ytDlpPath || process.env.YTSAVE_YTDLP_PATH;
+  const activeYtDlpPath = customYtDlp
+    ? path.resolve(customYtDlp)
+    : managedYtDlp && fs.existsSync(managedYtDlp)
+      ? managedYtDlp
+      : sysYtDlp;
 
-  const activeFfmpegPath =
-    options.ffmpegPath ||
-    process.env.YTSAVE_FFMPEG_PATH ||
-    (managedFfmpeg && fs.existsSync(managedFfmpeg) ? managedFfmpeg : sysFfmpeg);
+  const customFfmpegInput = options.ffmpegPath || process.env.YTSAVE_FFMPEG_PATH;
+  let customFfmpegResolved = null;
+  if (customFfmpegInput) {
+    try {
+      customFfmpegResolved = resolveCustomFfmpeg(customFfmpegInput);
+    } catch {
+      customFfmpegResolved = { ffmpegPath: path.resolve(customFfmpegInput), ffprobePath: null };
+    }
+  }
 
-  const activeFfprobePath =
-    managedFfprobe && fs.existsSync(managedFfprobe) ? managedFfprobe : sysFfprobe;
+  const activeFfmpegPath = customFfmpegResolved
+    ? customFfmpegResolved.ffmpegPath
+    : managedFfmpeg && fs.existsSync(managedFfmpeg)
+      ? managedFfmpeg
+      : sysFfmpeg;
+
+  const activeFfprobePath = customFfmpegResolved
+    ? customFfmpegResolved.ffprobePath || sysFfprobe
+    : managedFfprobe && fs.existsSync(managedFfprobe)
+      ? managedFfprobe
+      : sysFfprobe;
+
+  const meta = await readMetadata(binDir);
+  const cachedManagedYtDlpVersion =
+    managedYtDlp &&
+    activeYtDlpPath === managedYtDlp &&
+    isReadyBinaryFile(managedYtDlp) &&
+    meta?.ytDlp?.version
+      ? meta.ytDlp.version
+      : null;
 
   const [ytDlpVersion, ffmpegVersion] = await Promise.all([
-    activeYtDlpPath ? probeCommand(activeYtDlpPath, ["--version"]) : Promise.resolve(null),
+    cachedManagedYtDlpVersion
+      ? Promise.resolve(cachedManagedYtDlpVersion)
+      : activeYtDlpPath
+        ? probeCommand(activeYtDlpPath, ["--version"])
+        : Promise.resolve(null),
     activeFfmpegPath ? probeCommand(activeFfmpegPath, ["-version"]) : Promise.resolve(null),
   ]);
 
@@ -926,14 +1011,13 @@ export async function getBinaryStatus(options = {}) {
     ytDlp: {
       installed: Boolean(ytDlpVersion),
       path: activeYtDlpPath || null,
-      source:
-        options.ytDlpPath || process.env.YTSAVE_YTDLP_PATH
-          ? "custom"
-          : managedYtDlp && activeYtDlpPath === managedYtDlp
-            ? "managed"
-            : activeYtDlpPath
-              ? "system"
-              : "missing",
+      source: customYtDlp
+        ? "custom"
+        : managedYtDlp && activeYtDlpPath === managedYtDlp
+          ? "managed"
+          : activeYtDlpPath
+            ? "system"
+            : "missing",
       version: ytDlpVersion,
       fresh: isYtDlpVersionFresh(ytDlpVersion),
     },
@@ -941,14 +1025,13 @@ export async function getBinaryStatus(options = {}) {
       installed: Boolean(ffmpegVersion),
       path: activeFfmpegPath || null,
       ffprobePath: activeFfprobePath || null,
-      source:
-        options.ffmpegPath || process.env.YTSAVE_FFMPEG_PATH
-          ? "custom"
-          : managedFfmpeg && activeFfmpegPath === managedFfmpeg
-            ? "managed"
-            : activeFfmpegPath
-              ? "system"
-              : "missing",
+      source: customFfmpegResolved
+        ? "custom"
+        : managedFfmpeg && activeFfmpegPath === managedFfmpeg
+          ? "managed"
+          : activeFfmpegPath
+            ? "system"
+            : "missing",
       version: ffmpegVersion,
     },
   };

@@ -2,6 +2,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { getPackageVersion } from "../src/binaries.js";
+import {
+  attachDownloadKeyControls,
+  formatDuration,
+  ProgressReporter,
+  runInteractiveWizard,
+  style,
+} from "../src/cli-ui.js";
 import {
   download,
   downloadPlaylist,
@@ -9,29 +17,13 @@ import {
   ensureBinaries,
   getBinaryStatus,
   getVideoInfo,
+  PauseController,
   SUPPORTED_FORMATS,
   updateBinaries,
 } from "../src/index.js";
-import {
-  formatDuration,
-  ProgressReporter,
-  runInteractiveWizard,
-  style,
-} from "../src/cli-ui.js";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-
-function getPackageVersion() {
-  try {
-    const pkgPath = path.resolve(__dirname, "..", "package.json");
-    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
-    return pkg.version || "3.0.1";
-  } catch {
-    return "3.0.1";
-  }
-}
 
 export function printHelp(version = getPackageVersion()) {
+  const cancelKey = process.platform === "darwin" ? "Control+C" : "Ctrl+C";
   console.log(`${style.bold("ytsave")} v${version}
 Zero-setup YouTube video and playlist downloader for Node.js.
 
@@ -62,6 +54,10 @@ ${style.bold("Advanced options:")}
       --verbose                            Show raw yt-dlp console output
   -v, --version                            Print ytsave version
   -h, --help                               Show this help message
+
+${style.bold("Interactive controls:")}
+  Space                                    Pause or resume the active download
+  ${cancelKey.padEnd(40, " ")} Cancel download (re-run with same format to resume)
 
 ${style.bold("Examples:")}
   ytsave
@@ -321,7 +317,9 @@ async function handleInfo(opts) {
         const preview = info.entries.slice(0, 15);
         for (const item of preview) {
           const dur = item.duration ? ` (${formatDuration(item.duration)})` : "";
-          console.log(`  ${String(item.index).padStart(2, " ")}. ${item.title || item.id}${style.dim(dur)}`);
+          console.log(
+            `  ${String(item.index).padStart(2, " ")}. ${item.title || item.id}${style.dim(dur)}`
+          );
         }
         if (info.entries.length > preview.length) {
           console.log(style.dim(`  ... and ${info.entries.length - preview.length} more items`));
@@ -345,14 +343,45 @@ async function handleInfo(opts) {
 }
 
 async function handleDownload(opts) {
-  const reporter = new ProgressReporter({ quiet: opts.quiet || opts.verbose, showCancelHint: true });
   const abortController = new AbortController();
+  const pauseController = new PauseController();
+  const interactiveTty = Boolean(
+    !opts.quiet &&
+      !opts.verbose &&
+      process.stdin.isTTY &&
+      process.stderr.isTTY &&
+      typeof process.stdin.setRawMode === "function"
+  );
 
-  const onSigInt = () => {
+  let cancelRequested = false;
+  const requestCancel = () => {
+    if (cancelRequested) {
+      process.exit(130);
+    }
+    cancelRequested = true;
+    keyControls.detach();
     reporter.done();
     abortController.abort();
   };
-  process.once("SIGINT", onSigInt);
+
+  const keyControls = attachDownloadKeyControls({
+    pauseController,
+    onCancel: requestCancel,
+    enabled: interactiveTty,
+  });
+
+  const reporter = new ProgressReporter({
+    quiet: opts.quiet || opts.verbose,
+    showCancelHint: true,
+    showPauseHint: keyControls.attached,
+  });
+
+  const offPause = pauseController.onChange((paused) => reporter.setPaused(paused));
+
+  const signals = process.platform === "win32" ? ["SIGINT", "SIGTERM", "SIGBREAK"] : ["SIGINT", "SIGTERM"];
+  for (const sig of signals) {
+    process.on(sig, requestCancel);
+  }
 
   try {
     const commonOptions = {
@@ -370,6 +399,7 @@ async function handleDownload(opts) {
       verbose: opts.verbose,
       quiet: opts.quiet,
       signal: abortController.signal,
+      pauseController,
       onSetupProgress: (evt) => reporter.onSetupProgress(evt),
       onProgress: (evt) => reporter.onDownloadProgress(evt),
     };
@@ -397,7 +427,11 @@ async function handleDownload(opts) {
       }
     }
   } finally {
-    process.removeListener("SIGINT", onSigInt);
+    keyControls.detach();
+    offPause();
+    for (const sig of signals) {
+      process.removeListener(sig, requestCancel);
+    }
     reporter.done();
   }
 }
