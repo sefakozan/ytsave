@@ -8,7 +8,8 @@
 
 YouTube video, çalma listesi ve ses dosyalarını (`MP4`, `MP3`, `M4A` ve daha fazlası) doğrudan terminalden veya Node.js uygulamanızdan indirin. **macOS**, **Windows** ve **Linux** üzerinde ek kurulum gerektirmeden doğrudan çalışır.
 
-![macOS Terminal üzerinde ytsave indirme ekranı](./docs/cli-demo.png)
+![macOS Terminal üzerinde ytsave indirme ekranı](./docs/cli-downloading.png)
+![macOS Terminal üzerinde ytsave duraklatılmış indirme ekranı](./docs/cli-paused.png)
 
 ## Kurulum
 

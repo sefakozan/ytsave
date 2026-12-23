@@ -8,7 +8,8 @@
 
 Download YouTube videos, playlists, and audio (`MP4`, `MP3`, `M4A`, and more) straight from your terminal or Node.js app. Works out of the box on **macOS**, **Windows**, and **Linux** with no extra setup.
 
-![ytsave showing the progress of a YouTube video download in macOS Terminal](./docs/cli-demo.png)
+![ytsave showing the progress of a YouTube video download in macOS Terminal](./docs/cli-downloading.png)
+![ytsave showing the status of a paused YouTube video in the macOS Terminal](./docs/cli-paused.png)
 
 ## Install
 
