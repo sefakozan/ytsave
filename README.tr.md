@@ -89,9 +89,11 @@ Terminalde indirme devam ederken:
 | `ytsave cleanup --enable` | Tercihinizi kaydeder. Bekleyen ve gelecekteki indirmeler için temizliği zamanlar. |
 | `ytsave cleanup --disable` | Zamanlamayı kapatır, görevi ve yardımcı betiği kaldırır. Yarım dosyaları korur. |
 
-Özelliği açtığınızda geçici bir kullanıcı görevi önbelleği dakikada bir kontrol eder. Bu görev macOS’ta launchd, Windows’ta Görev Zamanlayıcı, Linux’ta systemd kullanıcı zamanlayıcısıyla çalışır. Bekleyen indirme kalmadığında görev kendini kaldırır. Tercihiniz sonraki indirmeler için saklanır. Node.js erişilebilir olmalıdır. Bilgisayar kapalıysa veya uyku modundaysa temizlik kullanıcı oturumu yeniden çalışabildiğinde yapılır. O oturumda yeni görev oluşturulmasını engellemek için `YTSAVE_AUTO_CLEANUP=0` ayarını kullanabilirsiniz.
+Özelliği açtığınızda geçici bir kullanıcı görevi önbelleği **saatte bir** kontrol eder. Son işlemden 24 saat sonra kaldığınız yerden devam etme süresi dolar. Görev, süresi dolan yarım dosyaları ve ilgili üst verileri bir sonraki kontrolde, genellikle son işlemden 24–25 saat sonra siler.
 
-**3.4.0’dan mı geçiyorsunuz?** Önceki görevi hemen kaldırmak için `ytsave cleanup --disable` komutunu çalıştırın. Aksi hâlde özelliği kendiniz açmadığınız sürece 3.4.1 ilk indirmede eski görevi kaldırır.
+Görev macOS’ta launchd, Windows’ta Görev Zamanlayıcı, Linux’ta systemd kullanıcı zamanlayıcısıyla çalışır. Bekleyen indirme kalmadığında görev kendini kaldırır. Tercihiniz sonraki indirmeler için saklanır. Node.js erişilebilir olmalıdır. Bilgisayarın uykuya geçmesi, kapanması veya oturumu kapatmanız temizliği geciktirebilir. Geçerli oturumda yeni görev oluşturulmasını engellemek için `YTSAVE_AUTO_CLEANUP=0` ayarını kullanabilirsiniz.
+
+**3.4.1’den mi geçiyorsunuz?** Zamanlanmış temizliği açtıysanız bir sonraki indirmede kontrol aralığı bir saate çıkar. Değişikliği hemen uygulamak için `ytsave cleanup --enable` komutunu çalıştırın. 3.4.0’dan kalan bir görevi kaldırmak için `ytsave cleanup --disable` komutunu kullanın.
 
 ---
 

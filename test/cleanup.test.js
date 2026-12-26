@@ -65,14 +65,14 @@ test("scheduler definitions isolate cache roots, quote paths and support removal
   linux.units = path.join(home, "units");
   assert.notEqual(linux.name, cleanupJob(root, "linux", home).name);
   assert.match(linux.service, /\$\$HOME 50%%/);
-  assert.match(linux.timer, /OnCalendar=minutely/);
+  assert.match(linux.timer, /OnCalendar=hourly/);
   await installJob(linux, command);
   assert.ok(calls.some(([file, args]) => file === "systemctl" && args.includes("--user") && args.includes("enable")));
   await removeJob(linux, command);
   assert.deepEqual(await fs.readdir(linux.units), []);
   const mac = cleanupJob(special, "darwin", home);
   assert.match(mac.content, /&amp;/);
-  assert.match(mac.content, /StartInterval<\/key><integer>60/);
+  assert.match(mac.content, /StartInterval<\/key><integer>3600<\/integer>/);
   const win = cleanupJob(special, "win32", home);
   win.worker = path.join(home, "worker.mjs");
   await installJob(win, command);
@@ -82,6 +82,8 @@ test("scheduler definitions isolate cache roots, quote paths and support removal
   assert.equal(env.YTSAVE_ROOT, special);
   assert.match(args.at(-1), /Register-ScheduledTask/);
   assert.match(args.at(-1), /StartWhenAvailable/);
+  assert.match(args.at(-1), /New-TimeSpan -Hours 1\b/);
+  assert.match(args.at(-1), /AddHours\(1\) -RepetitionInterval \$interval/);
   await removeJob(win, command);
   assert.match(calls.at(-1)[1].at(-1), /Unregister-ScheduledTask/);
   await assert.rejects(fs.stat(win.worker), { code: "ENOENT" });
@@ -106,8 +108,28 @@ test("default cleanup needs no scheduler, --now removes only expired downloads",
   assert.match(await manageCleanup(root, "status"), /disabled/);
 });
 
-// Run only on disposable CI runners or when explicitly requested. No downloads
-// or ytsave processes run between registering the task and checking its effects.
+// Check the real hourly schedule, then trigger it through the OS without waiting an hour.
+async function triggerHourlyJob(job) {
+  if (job.platform === "darwin") {
+    assert.match(await fs.readFile(job.plist, "utf8"), /<integer>3600<\/integer>/);
+    execFileSync("/bin/launchctl", ["kickstart", `gui/${process.getuid()}/${job.name}`]);
+  } else if (job.platform === "linux") {
+    const timer = execFileSync("systemctl", ["--user", "cat", job.name + ".timer"], { encoding: "utf8" });
+    assert.match(timer, /OnCalendar=hourly/);
+    execFileSync("systemctl", ["--user", "start", "--no-block", job.name + ".service"]);
+  } else {
+    execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `
+      $ErrorActionPreference = 'Stop'
+      $task = Get-ScheduledTask -TaskName '${job.name}'
+      if ([System.Xml.XmlConvert]::ToTimeSpan($task.Triggers[0].Repetition.Interval).TotalSeconds -ne 3600) {
+        throw 'Expected an hourly trigger'
+      }
+      Start-ScheduledTask -TaskName '${job.name}'
+    `]);
+  }
+}
+
+// Run only on disposable CI runners or when explicitly requested.
 if (process.env.YTSAVE_TEST_SCHEDULER === "1") {
   test("native scheduler expires the partial and unregisters itself", { timeout: 150000 }, async (t) => {
     const { root, home, cache } = await fixture(t);
@@ -132,9 +154,18 @@ if (process.env.YTSAVE_TEST_SCHEDULER === "1") {
       await assert.rejects(fs.stat(job.worker), { code: "ENOENT" });
       await fs.stat(cache);
       await manageCleanup(root, "enable");
+      if (job.platform === "win32") {
+        // Simulate a 3.4.1 task with the same worker and a one-minute interval.
+        execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `
+          $ErrorActionPreference = 'Stop'
+          $old = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)
+          Set-ScheduledTask -TaskName '${job.name}' -Trigger $old | Out-Null
+        `]);
+      }
       await syncCleanupSchedule(root);
       const expired = new Date(Date.now() - 25 * 3600_000);
       await fs.utimes(cache, expired, expired);
+      await triggerHourlyJob(job);
       for (let i = 0; i < 120; i++) {
         await delay(1000);
         if (!(await fs.stat(job.worker).catch(() => null))) break;

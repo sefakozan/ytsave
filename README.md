@@ -89,9 +89,11 @@ While a download is running in the terminal:
 | `ytsave cleanup --enable` | Save your preference and schedule cleanup for pending and future downloads. |
 | `ytsave cleanup --disable` | Turn off scheduling and remove the task and helper. Keep partial downloads. |
 
-When enabled, a temporary user task checks the cache once a minute using launchd on macOS, Task Scheduler on Windows or a systemd user timer on Linux. It removes itself when no downloads remain. Your preference stays enabled for future downloads. Node.js must remain available. If the computer is asleep or switched off, cleanup can run when the user session resumes. Set `YTSAVE_AUTO_CLEANUP=0` to prevent new tasks in the current session.
+When enabled, a temporary user task checks the cache **once an hour**. The resume window ends after 24 hours of inactivity. The next hourly check removes expired partial files and their metadata, usually within 24–25 hours of the last activity.
 
-**Upgrading from 3.4.0?** Run `ytsave cleanup --disable` to remove the previous task immediately. Otherwise, the next download in 3.4.1 removes it unless you opt in.
+The task uses launchd on macOS, Task Scheduler on Windows or a systemd user timer on Linux. It removes itself when no downloads remain. Your preference stays enabled for future downloads. Node.js must remain available. Sleep, shutdown or signing out may delay cleanup. Set `YTSAVE_AUTO_CLEANUP=0` to prevent new tasks in the current session.
+
+**Upgrading from 3.4.1?** If you enabled scheduled cleanup, your next download updates the schedule to hourly. Run `ytsave cleanup --enable` to apply the change immediately. To remove a task left by 3.4.0, run `ytsave cleanup --disable`.
 
 ---
 

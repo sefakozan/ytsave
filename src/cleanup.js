@@ -117,7 +117,7 @@ export function cleanupJob(root, platform = process.platform, home = os.homedir(
 <plist version="1.0"><dict>
 <key>Label</key><string>${name}</string>
 <key>ProgramArguments</key><array>${args.map((arg) => `<string>${xml(arg)}</string>`).join("")}</array>
-<key>StartInterval</key><integer>60</integer>
+<key>StartInterval</key><integer>3600</integer>
 <key>ProcessType</key><string>Background</string>
 </dict></plist>
 `;
@@ -134,7 +134,7 @@ ExecStart=${args.map(systemdArg).join(" ")}
     const timer = `[Unit]
 Description=Check pending ytsave downloads
 [Timer]
-OnCalendar=minutely
+OnCalendar=hourly
 AccuracySec=1s
 [Install]
 WantedBy=timers.target
@@ -150,8 +150,13 @@ const registerTask = `
 $ErrorActionPreference = 'Stop'
 $action = New-ScheduledTaskAction -Execute $env:YTSAVE_NODE -Argument ('"' + $env:YTSAVE_WORKER + '" "' + $env:YTSAVE_ROOT + '"')
 $existing = Get-ScheduledTask -TaskName $env:YTSAVE_TASK -ErrorAction SilentlyContinue
-if ($existing -and $existing.State -ne 'Disabled' -and $existing.Actions[0].Execute -eq $action.Execute -and $existing.Actions[0].Arguments -eq $action.Arguments) { exit 0 }
-$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)
+$interval = New-TimeSpan -Hours 1
+$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddHours(1) -RepetitionInterval $interval
+# Replace older one-minute tasks even when the executable and arguments match.
+if ($existing -and $existing.State -ne 'Disabled' -and
+    $existing.Actions[0].Execute -eq $action.Execute -and $existing.Actions[0].Arguments -eq $action.Arguments -and
+    $existing.Triggers.Count -eq 1 -and $existing.Triggers[0].Repetition.Interval -and
+    [System.Xml.XmlConvert]::ToTimeSpan($existing.Triggers[0].Repetition.Interval) -eq $interval) { exit 0 }
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName $env:YTSAVE_TASK -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
 `;
