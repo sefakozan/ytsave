@@ -76,7 +76,11 @@ Terminalde indirme devam ederken:
 - **`Space`** — İndirmeyi duraklatır. Tekrar **`Space`** tuşuna bastığınızda kaldığı yerden devam eder.
 - **`Ctrl+C`** (macOS'te **`Control+C`**) — İndirmeyi iptal eder.
 
-**24 saat içinde kaldığınız yerden devam edin.** İndirmeyi iptal ederseniz veya terminali kapatırsanız aynı videoyu aynı format, kalite ve çıktı klasörüyle tekrar indirin. Aynı akış hâlâ mevcutsa ytsave kaldığı yerden devam eder. 24 saat dolduğunda indirme sıfırdan başlar. Her yeni indirmede diğer videolar dahil süresi dolmuş tüm yarım indirmeler ve bunlara ait üst veriler temizlenir.
+**24 saat içinde kaldığınız yerden devam edin.** İndirmeyi iptal ederseniz veya terminali kapatırsanız aynı videoyu aynı format, kalite ve çıktı klasörüyle tekrar indirin. Aynı akış hâlâ mevcutsa ytsave kaldığı yerden devam eder. 24 saat dolduğunda indirme sıfırdan başlar.
+
+**Otomatik temizlik.** Terminalden veya Node.js API’siyle indirme başlattığınızda ytsave, kullanıcı hesabınızda geçici bir görev oluşturur. Görev önbelleği dakikada bir kontrol eder. Yarım kalan dosyaları ve bunlara ait üst verileri 24 saat sonra siler. Bunun için ytsave’i tekrar açmanız gerekmez. Devam eden ve duraklatılmış indirmeler korunur. Bekleyen indirme kalmadığında görev kendisini ve yardımcı betiğini kaldırır.
+
+Görev macOS’ta launchd, Windows’ta Görev Zamanlayıcı, Linux’ta ise systemd kullanıcı zamanlayıcısıyla çalışır. Node.js’in erişilebilir kalması gerekir. Bilgisayar kapalıysa, uykudaysa veya oturum kapatılmışsa temizlik zamanlayıcı yeniden çalışabildiğinde yapılır. Görev oluşturulamazsa ytsave uyarı verir ve süresi dolan dosyaları bir sonraki indirmede temizler. Görev oluşturulmasını istemiyorsanız indirmeden önce `YTSAVE_AUTO_CLEANUP=0` ayarını kullanın.
 
 ---
 

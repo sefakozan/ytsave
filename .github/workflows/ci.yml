@@ -21,3 +21,8 @@ jobs:
           node-version: ${{ matrix.node-version }}
       - run: npm run check
       - run: npm test
+      - name: Verify native cleanup scheduling
+        if: matrix.node-version == 22 && github.event_name == 'push'
+        env:
+          YTSAVE_TEST_SCHEDULER: '1'
+        run: node --test test/cleanup.test.js

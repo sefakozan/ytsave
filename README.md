@@ -76,7 +76,11 @@ While a download is running in the terminal:
 - **`Space`** — Pause the download. Press **`Space`** again to resume immediately.
 - **`Ctrl+C`** (**`Control+C`** on macOS) — Cancel the download.
 
-**Resume within 24 hours.** If you cancel or close the terminal, run the same command again with the same video, format, quality and output directory. If the stream is still available, ytsave continues where it stopped. After 24 hours, the download starts from scratch. Each new download clears expired partial files and their metadata, including those for other videos.
+**Resume within 24 hours.** If you cancel or close the terminal, run the same command again with the same video, format, quality and output directory. If the stream is still available, ytsave continues where it stopped. After 24 hours, the download starts from scratch.
+
+**Automatic cleanup.** When you download with the CLI or Node.js API, ytsave sets up a temporary task under your user account. It checks the download cache once a minute and removes partial files and their metadata after 24 hours of inactivity, even if you never open ytsave again. It skips active and paused downloads. The task removes itself and its helper script when there are no pending downloads.
+
+The task uses launchd on macOS, Task Scheduler on Windows and a systemd user timer on Linux. Node.js must remain available. If the computer is asleep, powered off or signed out, cleanup runs when the scheduler can run again. If scheduling is unavailable, ytsave warns you and still checks for expired downloads on the next run. Set `YTSAVE_AUTO_CLEANUP=0` before downloading to skip task registration.
 
 ---
 

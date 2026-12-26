@@ -7,6 +7,9 @@ import { resolveBinaryTargets } from "../src/binaries.js";
 import { selectDirectStream } from "../src/direct-download.js";
 import { download, downloadVideo, PauseController } from "../src/index.js";
 
+// Unit tests use throwaway caches and must not register real user tasks.
+process.env.YTSAVE_AUTO_CLEANUP = "0";
+
 const id = "dQw4w9WgXcQ";
 const url = `https://youtu.be/${id}`;
 const mp4Header = Buffer.from("00000018667479706d703432000000006d70343269736f6d", "hex");

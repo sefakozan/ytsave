@@ -18,6 +18,7 @@ import {
   suspendPosixProcess,
   terminateChildProcess,
 } from "./process.js";
+import { pruneDownloadCache, scheduleCleanup } from "./cleanup.js";
 import { parseMediaUrl } from "./url.js";
 
 export const VIDEO_FORMATS = Object.freeze(["mp4", "webm", "mkv"]);
@@ -517,54 +518,6 @@ export function resolveDownloadTempDir(outputDir, parsedUrl, isPlaylist, format,
   return path.join(downloadsRoot, key);
 }
 
-const RESUME_WINDOW_MS = 24 * 60 * 60 * 1000;
-const DOWNLOAD_CACHE_NAME = /^(?:[a-f0-9]{24}|[a-f0-9]{64})$/;
-
-// Appending to a .part file does not update its parent directory's mtime.
-// Check nested playlist entries too, without following symbolic links.
-async function cacheIsExpired(dir, cutoff) {
-  const stat = await fsp.lstat(dir);
-  if (!stat.isDirectory() || stat.mtimeMs > cutoff) return false;
-  for (const entry of await fsp.readdir(dir, { withFileTypes: true })) {
-    const file = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      if (!(await cacheIsExpired(file, cutoff))) return false;
-    } else if ((await fsp.lstat(file)).mtimeMs > cutoff) {
-      return false;
-    }
-  }
-  return true;
-}
-
-async function pruneDownloadCache(tempDir) {
-  const root = path.dirname(tempDir);
-  const cutoff = Date.now() - RESUME_WINDOW_MS;
-  let entries;
-  try {
-    entries = await fsp.readdir(root, { withFileTypes: true });
-  } catch (err) {
-    if (err.code === "ENOENT") return;
-    throw err;
-  }
-  for (const entry of entries) {
-    if (!DOWNLOAD_CACHE_NAME.test(entry.name)) continue;
-    const dir = path.join(root, entry.name);
-    if (!entry.isDirectory()) {
-      if (dir === tempDir) throw new Error("Invalid download cache directory");
-      continue;
-    }
-    try {
-      if (await cacheIsExpired(dir, cutoff)) {
-        await fsp.rm(dir, { recursive: true, force: true });
-      }
-    } catch (err) {
-      // A busy unrelated cache should not block the requested download.
-      // Never append to expired data if cleanup of this download failed.
-      if (dir === tempDir && err.code !== "ENOENT") throw err;
-    }
-  }
-}
-
 async function touchDownloadCache(dir) {
   const now = new Date();
   await fsp.utimes(dir, now, now).catch(() => {});
@@ -840,15 +793,30 @@ async function runDownload(url, options = {}, internal = {}) {
   await fsp.mkdir(outputDir, { recursive: true });
 
   const tempDir = resolveDownloadTempDir(outputDir, parsedUrl, isPlaylist, format, quality, options);
-  await pruneDownloadCache(tempDir);
+  const root = path.dirname(tempDir);
+  await pruneDownloadCache(root, tempDir);
   options.signal?.throwIfAborted();
 
-  // Keep long-running and paused downloads fresh across terminals. Use the
-  // cache directory's own timestamp so no extra state file is needed.
+  // Keep paused downloads protected across sleep, even before the first
+  // heartbeat after waking. An abrupt exit leaves a detectable dead PID.
+  await fsp.mkdir(root, { recursive: true });
+  const marker = path.join(root, `.${path.basename(tempDir)}.${process.pid}.active`);
+  await fsp.writeFile(marker, "", { flag: "wx" });
   await touchDownloadCache(tempDir);
   const heartbeat = setInterval(touchDownloadCache, 60_000, tempDir);
   heartbeat.unref();
   try {
+    if (process.env.YTSAVE_AUTO_CLEANUP !== "0") {
+      try {
+        await scheduleCleanup(root);
+      } catch (err) {
+        if (!options.quiet) {
+          const reason = (err.stderr || err.message).trim().split(/\r?\n/)[0];
+          console.warn(`ytsave: Could not schedule automatic cleanup (${reason}). Expired files will be removed on the next download.`);
+        }
+      }
+    }
+    options.signal?.throwIfAborted();
     const result = await downloadMedia(
       { parsedUrl, format, quality, outputDir, isPlaylist, tempDir }, options
     );
@@ -860,6 +828,7 @@ async function runDownload(url, options = {}, internal = {}) {
     clearInterval(heartbeat);
     await touchDownloadCache(tempDir);
     await fsp.rmdir(tempDir).catch(() => {});
+    await fsp.unlink(marker).catch(() => {});
   }
 }
 

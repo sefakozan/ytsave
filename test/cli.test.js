@@ -10,6 +10,9 @@ import { parseCliArgs } from "../bin/ytsave.js";
 import { attachDownloadKeyControls, ProgressReporter } from "../src/cli-ui.js";
 import { PauseController } from "../src/index.js";
 
+// Unit tests use throwaway caches and must not register real user tasks.
+process.env.YTSAVE_AUTO_CLEANUP = "0";
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const cliPath = path.resolve(__dirname, "..", "bin", "ytsave.js");
 const pkgVersion = JSON.parse(

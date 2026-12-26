@@ -19,6 +19,9 @@ import { canDownloadDirectly } from "../src/direct-download.js";
 import { parseMediaUrl } from "../src/url.js";
 import { PauseController } from "../src/index.js";
 
+// Unit tests use throwaway caches and must not register real user tasks.
+process.env.YTSAVE_AUTO_CLEANUP = "0";
+
 test("buildFormatArgs constructs audio and video selectors accurately", () => {
   const mp3Args = buildFormatArgs("mp3", "best");
   assert.deepEqual(mp3Args, [
