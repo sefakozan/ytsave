@@ -93,8 +93,6 @@ When enabled, a temporary user task checks the cache **once an hour**. The resum
 
 The task uses launchd on macOS, Task Scheduler on Windows or a systemd user timer on Linux. It removes itself when no downloads remain. Your preference stays enabled for future downloads. Node.js must remain available. Sleep, shutdown or signing out may delay cleanup. Set `YTSAVE_AUTO_CLEANUP=0` to prevent new tasks in the current session.
 
-**Upgrading from 3.4.1?** If you enabled scheduled cleanup, your next download updates the schedule to hourly. Run `ytsave cleanup --enable` to apply the change immediately. To remove a task left by 3.4.0, run `ytsave cleanup --disable`.
-
 ---
 
 ## CLI Options
