@@ -248,3 +248,30 @@ test("terminal hangup stops detached yt-dlp and a new CLI process resumes the sa
   assert.equal(fs.readFileSync(path.join(root, "clip.mp4"), "utf8"), "start-flushed-end");
   assert.match(resumed.stderr, /VP9.*VLC/);
 });
+
+test("the 24h resume hint fits the terminal and is only shown during downloads", (t) => {
+  const oldTerm = process.env.TERM;
+  process.env.TERM = "xterm";
+  t.after(() => {
+    if (oldTerm === undefined) delete process.env.TERM;
+    else process.env.TERM = oldTerm;
+  });
+  const writes = [];
+  const stream = { isTTY: true, columns: 80, write: (line) => writes.push(line) };
+  const reporter = new ProgressReporter({ stream, showCancelHint: true });
+  reporter.onSetupProgress({ binary: "yt-dlp", percent: 20, downloadedBytes: 10, totalBytes: 50 });
+  assert.doesNotMatch(writes.join(""), /24h/);
+  reporter.onDownloadProgress({ phase: "downloading", percent: 10, title: "Example" });
+  assert.match(writes.at(-1), /If you cancel or close the terminal, resume within 24h with the same settings\./);
+  for (const width of [80, 50, 39]) {
+    stream.columns = width;
+    reporter.setPaused(!reporter.paused);
+    const hints = reporter.getHintLines(width - 1);
+    assert.ok(hints.every((line) => line.length < width));
+    assert.match(hints.join(" "), /same settings/i);
+    assert.match(writes.at(-1), /within 24h/);
+  }
+  reporter.onDownloadProgress({ phase: "processing" });
+  assert.doesNotMatch(writes.at(-1), /24h/);
+  reporter.done();
+});

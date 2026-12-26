@@ -13,6 +13,7 @@ import {
   getVideoInfo,
   parsePrintedFileLine,
   parseProgressLine,
+  resolveDownloadTempDir,
 } from "../src/downloader.js";
 import { canDownloadDirectly } from "../src/direct-download.js";
 import { parseMediaUrl } from "../src/url.js";
@@ -457,4 +458,53 @@ test("MP4 prefers AVC ahead of frame rate while keeping resolution first", () =>
   for (const format of ["webm", "mkv", "mp3", "m4a"]) {
     assert.ok(!buildFormatArgs(format).includes("--format-sort"));
   }
+});
+
+test("yt-dlp starts fresh after 24h and prunes only inactive download caches", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ytsave-expiry-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const url = "https://youtu.be/12345678901";
+  const binDir = path.join(root, "bin");
+  const output = path.join(root, "out");
+  const downloads = path.join(binDir, "downloads");
+  const tempDir = resolveDownloadTempDir(output, parseMediaUrl(url), false, "mp4", "1080p", { binDir });
+  const expired = new Date(Date.now() - 25 * 60 * 60 * 1000);
+  const recent = new Date(Date.now() - 23 * 60 * 60 * 1000);
+  const seed = (dir, file, when = expired) => {
+    fs.mkdirSync(dir, { recursive: true });
+    const target = path.join(dir, file);
+    fs.writeFileSync(target, "cached bytes");
+    fs.utimesSync(target, when, when);
+    fs.utimesSync(dir, expired, expired);
+  };
+  seed(tempDir, "video.f137.mp4.part");
+  seed(tempDir, "video.f137.mp4.ytdl");
+  const legacy = path.join(downloads, "a".repeat(64));
+  seed(path.join(legacy, "playlist"), "item.part");
+  fs.utimesSync(legacy, expired, expired);
+  const active = path.join(downloads, "b".repeat(24));
+  seed(path.join(active, "playlist"), "item.part", recent);
+  fs.utimesSync(active, expired, expired);
+  const unrelated = path.join(downloads, "personal");
+  seed(unrelated, "leave-me.txt");
+  if (process.platform !== "win32") {
+    fs.symlinkSync(unrelated, path.join(downloads, "c".repeat(24)), "dir");
+  }
+
+  const ytDlpPath = path.join(root, "yt-dlp.mjs");
+  fs.writeFileSync(ytDlpPath, `
+    import fs from "node:fs";
+    import path from "node:path";
+    const dir = process.argv[process.argv.lastIndexOf("-P") + 1].slice(5);
+    fs.mkdirSync(dir, { recursive: true });
+    if (fs.readdirSync(dir).length) throw new Error("stale files passed to yt-dlp");
+    fs.writeFileSync("video.mp4", "new bytes");
+    console.log("__YTSAVE_FILE__video.mp4\\t12345678901\\tVideo\\t10\\tmp4");
+  `);
+  await downloadVideo(url, { output, binDir, quality: "1080p", ytDlpPath, ffmpegPath: process.execPath });
+  assert.equal(fs.readFileSync(path.join(output, "video.mp4"), "utf8"), "new bytes");
+  assert.equal(fs.existsSync(tempDir), false);
+  assert.equal(fs.existsSync(legacy), false);
+  assert.equal(fs.existsSync(path.join(active, "playlist", "item.part")), true);
+  assert.equal(fs.existsSync(path.join(unrelated, "leave-me.txt")), true);
 });

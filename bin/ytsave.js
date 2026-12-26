@@ -57,7 +57,7 @@ ${style.bold("Advanced options:")}
 
 ${style.bold("Interactive controls:")}
   Space                                    Pause or resume the active download
-  ${cancelKey.padEnd(40, " ")} Cancel download (re-run with same format to resume)
+  ${cancelKey.padEnd(40, " ")} Cancel download (resume within 24h with the same settings)
 
 ${style.bold("Examples:")}
   ytsave

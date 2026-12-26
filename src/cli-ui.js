@@ -131,6 +131,17 @@ export class ProgressReporter {
     }
     if (this.cancelHint && this.cancelHint.length <= cols) {
       hints.push(this.cancelHint);
+      if (this.lastProgressEvent?.phase === "downloading") {
+        const action = "If you cancel or close the terminal,";
+        const resume = "resume within 24h with the same settings.";
+        if (action.length + 1 + resume.length <= cols) {
+          hints.push(`${action} ${resume}`);
+        } else if (resume.length <= cols) {
+          hints.push(action, resume);
+        } else if (action.length <= cols) {
+          hints.push(action, "use the same settings", "to resume within 24h.");
+        }
+      }
     }
     return hints;
   }

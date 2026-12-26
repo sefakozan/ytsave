@@ -517,6 +517,59 @@ export function resolveDownloadTempDir(outputDir, parsedUrl, isPlaylist, format,
   return path.join(downloadsRoot, key);
 }
 
+const RESUME_WINDOW_MS = 24 * 60 * 60 * 1000;
+const DOWNLOAD_CACHE_NAME = /^(?:[a-f0-9]{24}|[a-f0-9]{64})$/;
+
+// Appending to a .part file does not update its parent directory's mtime.
+// Check nested playlist entries too, without following symbolic links.
+async function cacheIsExpired(dir, cutoff) {
+  const stat = await fsp.lstat(dir);
+  if (!stat.isDirectory() || stat.mtimeMs > cutoff) return false;
+  for (const entry of await fsp.readdir(dir, { withFileTypes: true })) {
+    const file = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (!(await cacheIsExpired(file, cutoff))) return false;
+    } else if ((await fsp.lstat(file)).mtimeMs > cutoff) {
+      return false;
+    }
+  }
+  return true;
+}
+
+async function pruneDownloadCache(tempDir) {
+  const root = path.dirname(tempDir);
+  const cutoff = Date.now() - RESUME_WINDOW_MS;
+  let entries;
+  try {
+    entries = await fsp.readdir(root, { withFileTypes: true });
+  } catch (err) {
+    if (err.code === "ENOENT") return;
+    throw err;
+  }
+  for (const entry of entries) {
+    if (!DOWNLOAD_CACHE_NAME.test(entry.name)) continue;
+    const dir = path.join(root, entry.name);
+    if (!entry.isDirectory()) {
+      if (dir === tempDir) throw new Error("Invalid download cache directory");
+      continue;
+    }
+    try {
+      if (await cacheIsExpired(dir, cutoff)) {
+        await fsp.rm(dir, { recursive: true, force: true });
+      }
+    } catch (err) {
+      // A busy unrelated cache should not block the requested download.
+      // Never append to expired data if cleanup of this download failed.
+      if (dir === tempDir && err.code !== "ENOENT") throw err;
+    }
+  }
+}
+
+async function touchDownloadCache(dir) {
+  const now = new Date();
+  await fsp.utimes(dir, now, now).catch(() => {});
+}
+
 /**
  * Check whether `tempDir` already contains `yt-dlp` partial files (excluding direct-download state).
  * @param {string} tempDir
@@ -787,7 +840,30 @@ async function runDownload(url, options = {}, internal = {}) {
   await fsp.mkdir(outputDir, { recursive: true });
 
   const tempDir = resolveDownloadTempDir(outputDir, parsedUrl, isPlaylist, format, quality, options);
+  await pruneDownloadCache(tempDir);
+  options.signal?.throwIfAborted();
 
+  // Keep long-running and paused downloads fresh across terminals. Use the
+  // cache directory's own timestamp so no extra state file is needed.
+  await touchDownloadCache(tempDir);
+  const heartbeat = setInterval(touchDownloadCache, 60_000, tempDir);
+  heartbeat.unref();
+  try {
+    const result = await downloadMedia(
+      { parsedUrl, format, quality, outputDir, isPlaylist, tempDir }, options
+    );
+    if (!isPlaylist && result.files.length) {
+      await fsp.rm(tempDir, { recursive: true, force: true }).catch(() => {});
+    }
+    return result;
+  } finally {
+    clearInterval(heartbeat);
+    await touchDownloadCache(tempDir);
+    await fsp.rmdir(tempDir).catch(() => {});
+  }
+}
+
+async function downloadMedia({ parsedUrl, format, quality, outputDir, isPlaylist, tempDir }, options) {
   const resultFor = (files) => ({
     url: parsedUrl.url,
     isPlaylist,
@@ -879,7 +955,6 @@ async function runDownload(url, options = {}, internal = {}) {
 
   try {
     const execResult = await executeYtDlp(binaries.ytDlpPath, buildArgsFor(binaries), runOptions);
-    await fsp.rmdir(tempDir).catch(() => {});
     return resultFor(execResult.files);
   } catch (err) {
     const canAutoHeal =
@@ -914,7 +989,6 @@ async function runDownload(url, options = {}, internal = {}) {
       buildArgsFor(refreshedBinaries),
       runOptions
     );
-    await fsp.rmdir(tempDir).catch(() => {});
     return resultFor(retryResult.files);
   }
 }

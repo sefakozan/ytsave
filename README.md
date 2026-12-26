@@ -76,7 +76,7 @@ While a download is running in the terminal:
 - **`Space`** — Pause the download. Press **`Space`** again to resume immediately.
 - **`Ctrl+C`** (**`Control+C`** on macOS) — Cancel the download.
 
-**Resume after cancellation or a closed terminal.** Run the same command again with the same format, quality and output directory. When the same stream is available, ytsave can reuse its cached partial download.
+**Resume within 24 hours.** If you cancel or close the terminal, run the same command again with the same video, format, quality and output directory. If the stream is still available, ytsave continues where it stopped. After 24 hours, the download starts from scratch. Each new download clears expired partial files and their metadata, including those for other videos.
 
 ---
 

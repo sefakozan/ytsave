@@ -76,7 +76,7 @@ Terminalde indirme devam ederken:
 - **`Space`** — İndirmeyi duraklatır. Tekrar **`Space`** tuşuna bastığınızda kaldığı yerden devam eder.
 - **`Ctrl+C`** (macOS'te **`Control+C`**) — İndirmeyi iptal eder.
 
-**İptalden veya terminali kapattıktan sonra devam etmek için** aynı komutu aynı format, kalite ve çıktı klasörüyle tekrar çalıştırın. Aynı akış hâlâ sunuluyorsa ytsave önbelleğe kaydettiği kısmı kullanarak indirmeyi sürdürebilir.
+**24 saat içinde kaldığınız yerden devam edin.** İndirmeyi iptal ederseniz veya terminali kapatırsanız aynı videoyu aynı format, kalite ve çıktı klasörüyle tekrar indirin. Aynı akış hâlâ mevcutsa ytsave kaldığı yerden devam eder. 24 saat dolduğunda indirme sıfırdan başlar. Her yeni indirmede diğer videolar dahil süresi dolmuş tüm yarım indirmeler ve bunlara ait üst veriler temizlenir.
 
 ---
 

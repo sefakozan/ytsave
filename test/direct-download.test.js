@@ -317,3 +317,30 @@ test("direct MP4 chooses AVC/AAC at equal resolution or defers to yt-dlp", () =>
     assert.equal(selectDirectStream(data, "mp4", "best"), null);
   }
 });
+
+test("after 24h direct downloads discard the partial and its metadata before requesting bytes", async (t) => {
+  const { output, binDir, requests } = await setup(t);
+  const stop = new AbortController();
+  await assert.rejects(downloadVideo(url, {
+    output,
+    binDir,
+    signal: stop.signal,
+    onProgress: () => stop.abort(),
+  }), { name: "AbortError" });
+
+  const root = path.join(binDir, "downloads");
+  const [key] = await fsp.readdir(root);
+  const dir = path.join(root, key);
+  assert.deepEqual((await fsp.readdir(dir)).sort(), ["direct.json", "direct.part"]);
+  await fsp.truncate(path.join(dir, "direct.part"), 48);
+  const expired = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  for (const item of ["direct.part", "direct.json", ""]) {
+    await fsp.utimes(path.join(dir, item), expired, expired);
+  }
+
+  const result = await downloadVideo(url, { output, binDir });
+  assert.equal(requests.length, 4);
+  assert.equal(requests.at(-1).headers, null);
+  assert.deepEqual(await fsp.readFile(result.filePath), mp4Payload);
+  assert.deepEqual(await fsp.readdir(root), []);
+});
