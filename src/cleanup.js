@@ -28,7 +28,7 @@ async function cacheIsExpired(dir, cutoff) {
   return true;
 }
 
-export async function pruneDownloadCache(root, tempDir) {
+export async function pruneDownloadCache(root, tempDir, onRemoved) {
   const cutoff = Date.now() - RESUME_WINDOW_MS;
   let entries;
   try {
@@ -66,6 +66,7 @@ export async function pruneDownloadCache(root, tempDir) {
     try {
       if (!active.has(entry.name) && await cacheIsExpired(dir, cutoff)) {
         await fsp.rm(dir, { recursive: true, force: true });
+        onRemoved?.();
         continue;
       }
     } catch (err) {
@@ -108,7 +109,7 @@ export function cleanupJob(root, platform = process.platform, home = os.homedir(
       : path.join(home, ".local", "share");
   const worker = path.join(data, "ytsave", "cleanup", name + ".mjs");
   const args = [node, worker, root];
-  const job = { name, worker, args, platform };
+  const job = { name, worker, preference: worker + ".enabled", args, platform };
 
   if (platform === "darwin") {
     const plist = path.join(home, "Library", "LaunchAgents", name + ".plist");
@@ -158,7 +159,7 @@ Register-ScheduledTask -TaskName $env:YTSAVE_TASK -Action $action -Trigger $trig
 function windowsTask(job, remove, command) {
   const [node, worker, root] = job.args;
   const script = remove
-    ? "$ErrorActionPreference = 'Stop'; Unregister-ScheduledTask -TaskName $env:YTSAVE_TASK -Confirm:$false"
+    ? "$ErrorActionPreference = 'Stop'; Get-ScheduledTask -TaskName $env:YTSAVE_TASK -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false"
     : registerTask;
   return command("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
     YTSAVE_TASK: job.name, YTSAVE_NODE: node, YTSAVE_WORKER: worker, YTSAVE_ROOT: root,
@@ -229,7 +230,10 @@ export async function removeJob(job, command = run) {
     // bootout can terminate this very process, so remove the files first.
     await fsp.rm(job.plist, { force: true });
     await fsp.rm(worker, { force: true });
-    await command("/bin/launchctl", ["bootout", `gui/${process.getuid()}/${name}`]);
+    const target = `gui/${process.getuid()}/${name}`;
+    await command("/bin/launchctl", ["bootout", target]).catch(async (err) => {
+      if (await command("/bin/launchctl", ["print", target]).then(() => true, () => false)) throw err;
+    });
     return;
   }
   if (job.platform === "linux") {
@@ -244,10 +248,84 @@ export async function removeJob(job, command = run) {
   await fsp.rm(worker, { force: true });
 }
 
+// The opt-in belongs to this user and cache root. It survives removal of an
+// idle task, but a 3.4.0 worker on disk is never interpreted as permission.
+async function isEnabled(job) {
+  try {
+    return (await fsp.readFile(job.preference, "utf8")) === "enabled\n";
+  } catch (err) {
+    if (err.code === "ENOENT") return false;
+    throw err;
+  }
+}
+
+async function hasWorker(job) {
+  try {
+    return (await fsp.lstat(job.worker)).isFile();
+  } catch (err) {
+    if (err.code === "ENOENT") return false;
+    throw err;
+  }
+}
+
+async function stopIfPresent(job) {
+  if (await hasWorker(job)) await removeJob(job);
+}
+
+export async function manageCleanup(root, action) {
+  if (action === "now") {
+    let removed = 0;
+    await pruneDownloadCache(root, undefined, () => removed++);
+    return `Removed ${removed} expired download cache${removed === 1 ? "" : "s"}.`;
+  }
+  const job = cleanupJob(root);
+  if (action === "disable") {
+    await fsp.rm(job.preference, { force: true });
+    await stopIfPresent(job);
+    return "Scheduled cleanup disabled.";
+  }
+  const enabled = await isEnabled(job);
+  if (action === "status") {
+    const worker = await hasWorker(job);
+    if (!enabled && worker) {
+      return "Scheduled cleanup disabled. A previous task may still be installed. Run ytsave cleanup --disable to remove it.";
+    }
+    if (!enabled) return "Scheduled cleanup disabled.";
+    if (process.env.YTSAVE_AUTO_CLEANUP === "0") {
+      return "Scheduled cleanup enabled. YTSAVE_AUTO_CLEANUP=0 prevents new tasks in this session.";
+    }
+    return worker ? "Scheduled cleanup enabled. Helper installed." : "Scheduled cleanup enabled. Waiting for a download.";
+  }
+  if (action !== "enable") throw new Error("Unknown cleanup action");
+  await writeChanged(job.preference, "enabled\n");
+  try {
+    if (process.env.YTSAVE_AUTO_CLEANUP === "0") {
+      return "Scheduled cleanup enabled. YTSAVE_AUTO_CLEANUP=0 prevents new tasks in this session.";
+    }
+    if (await pruneDownloadCache(root)) await installJob(job);
+    else await stopIfPresent(job);
+  } catch (err) {
+    if (!enabled) await fsp.rm(job.preference, { force: true });
+    throw err;
+  }
+  return "Scheduled cleanup enabled.";
+}
+
 const installing = new Map();
-export function scheduleCleanup(root) {
+async function syncCleanupJob(root) {
+  if (!["darwin", "linux", "win32"].includes(process.platform)) return;
+  const job = cleanupJob(root);
+  if (!(await isEnabled(job))) {
+    // Retire any task left by 3.4.0 on the first download after upgrading.
+    await stopIfPresent(job);
+  } else if (process.env.YTSAVE_AUTO_CLEANUP !== "0") {
+    await installJob(job);
+  }
+}
+
+export function syncCleanupSchedule(root) {
   if (!installing.has(root)) {
-    const promise = installJob(cleanupJob(root)).finally(() => installing.delete(root));
+    const promise = syncCleanupJob(root).finally(() => installing.delete(root));
     installing.set(root, promise);
   }
   return installing.get(root);
@@ -255,7 +333,7 @@ export function scheduleCleanup(root) {
 
 async function cleanOnce(root) {
   const job = cleanupJob(root);
-  if (!(await pruneDownloadCache(root))) await removeJob(job);
+  if (!(await isEnabled(job)) || !(await pruneDownloadCache(root))) await removeJob(job);
 }
 
 // macOS commonly resolves /var to /private/var in import.meta.url.

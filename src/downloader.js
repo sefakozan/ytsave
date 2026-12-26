@@ -18,7 +18,7 @@ import {
   suspendPosixProcess,
   terminateChildProcess,
 } from "./process.js";
-import { pruneDownloadCache, scheduleCleanup } from "./cleanup.js";
+import { pruneDownloadCache, syncCleanupSchedule } from "./cleanup.js";
 import { parseMediaUrl } from "./url.js";
 
 export const VIDEO_FORMATS = Object.freeze(["mp4", "webm", "mkv"]);
@@ -806,14 +806,12 @@ async function runDownload(url, options = {}, internal = {}) {
   const heartbeat = setInterval(touchDownloadCache, 60_000, tempDir);
   heartbeat.unref();
   try {
-    if (process.env.YTSAVE_AUTO_CLEANUP !== "0") {
-      try {
-        await scheduleCleanup(root);
-      } catch (err) {
-        if (!options.quiet) {
-          const reason = (err.stderr || err.message).trim().split(/\r?\n/)[0];
-          console.warn(`ytsave: Could not schedule automatic cleanup (${reason}). Expired files will be removed on the next download.`);
-        }
+    try {
+      await syncCleanupSchedule(root);
+    } catch (err) {
+      if (!options.quiet) {
+        const reason = (err.stderr || err.message).trim().split(/\r?\n/)[0];
+        console.warn(`ytsave: Could not update the cleanup task (${reason}). Expired files are still checked on download.`);
       }
     }
     options.signal?.throwIfAborted();

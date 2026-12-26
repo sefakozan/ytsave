@@ -78,9 +78,20 @@ While a download is running in the terminal:
 
 **Resume within 24 hours.** If you cancel or close the terminal, run the same command again with the same video, format, quality and output directory. If the stream is still available, ytsave continues where it stopped. After 24 hours, the download starts from scratch.
 
-**Automatic cleanup.** When you download with the CLI or Node.js API, ytsave sets up a temporary task under your user account. It checks the download cache once a minute and removes partial files and their metadata after 24 hours of inactivity, even if you never open ytsave again. It skips active and paused downloads. The task removes itself and its helper script when there are no pending downloads.
+### Download cache
 
-The task uses launchd on macOS, Task Scheduler on Windows and a systemd user timer on Linux. Node.js must remain available. If the computer is asleep, powered off or signed out, cleanup runs when the scheduler can run again. If scheduling is unavailable, ytsave warns you and still checks for expired downloads on the next run. Set `YTSAVE_AUTO_CLEANUP=0` before downloading to skip task registration.
+**Scheduled cleanup is off by default.** Starting a download from the CLI or Node.js API removes expired partial files and their metadata. If you never start another download, those files stay on disk until you run `--now` or enable scheduled cleanup. Active downloads, paused downloads and completed files are preserved.
+
+| Command | Effect |
+| --- | --- |
+| `ytsave cleanup --status` | Show the saved setting for the current cache. |
+| `ytsave cleanup --now` | Remove partial downloads inactive for at least 24 hours without changing the setting. |
+| `ytsave cleanup --enable` | Save your preference and schedule cleanup for pending and future downloads. |
+| `ytsave cleanup --disable` | Turn off scheduling and remove the task and helper. Keep partial downloads. |
+
+When enabled, a temporary user task checks the cache once a minute using launchd on macOS, Task Scheduler on Windows or a systemd user timer on Linux. It removes itself when no downloads remain. Your preference stays enabled for future downloads. Node.js must remain available. If the computer is asleep or switched off, cleanup can run when the user session resumes. Set `YTSAVE_AUTO_CLEANUP=0` to prevent new tasks in the current session.
+
+**Upgrading from 3.4.0?** Run `ytsave cleanup --disable` to remove the previous task immediately. Otherwise, the next download in 3.4.1 removes it unless you opt in.
 
 ---
 

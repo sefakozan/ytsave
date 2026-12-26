@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { cleanupJob, installJob, pruneDownloadCache, removeJob } from "../src/cleanup.js";
+import { cleanupJob, installJob, manageCleanup, pruneDownloadCache, removeJob, syncCleanupSchedule } from "../src/cleanup.js";
 
 async function fixture(t) {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "ytsave cleanup & test-"));
@@ -41,6 +41,9 @@ test("scheduled cleanup protects live processes and removes stale markers after 
 test("standalone worker keeps fresh partials and ignores unrelated files", async (t) => {
   const { home, root, cache } = await fixture(t);
   const job = cleanupJob(root);
+  await fs.mkdir(path.dirname(job.preference), { recursive: true });
+  await fs.writeFile(job.preference, "enabled\n");
+  t.after(() => fs.rm(job.preference, { force: true }));
   const worker = path.join(home, "worker.mjs");
   await fs.copyFile(new URL("../src/cleanup.js", import.meta.url), worker);
   const fresh = path.join(root, "b".repeat(64));
@@ -86,6 +89,23 @@ test("scheduler definitions isolate cache roots, quote paths and support removal
   await assert.rejects(fs.stat(win.worker), { code: "ENOENT" });
 });
 
+test("default cleanup needs no scheduler, --now removes only expired downloads", async (t) => {
+  const { root, cache } = await fixture(t);
+  const job = cleanupJob(root);
+  const fresh = path.join(root, "b".repeat(24));
+  await fs.mkdir(fresh);
+  await fs.writeFile(path.join(fresh, "recent.part"), "resume");
+  assert.match(await manageCleanup(root, "status"), /disabled/);
+  await syncCleanupSchedule(root);
+  await assert.rejects(fs.stat(job.worker), { code: "ENOENT" });
+  await assert.rejects(fs.stat(job.preference), { code: "ENOENT" });
+  assert.match(await manageCleanup(root, "now"), /Removed 1 /);
+  await assert.rejects(fs.stat(cache), { code: "ENOENT" });
+  await fs.stat(path.join(fresh, "recent.part"));
+  assert.match(await manageCleanup(root, "now"), /Removed 0 /);
+  assert.match(await manageCleanup(root, "status"), /disabled/);
+});
+
 // Run only on disposable CI runners or when explicitly requested. No downloads
 // or ytsave processes run between registering the task and checking its effects.
 if (process.env.YTSAVE_TEST_SCHEDULER === "1") {
@@ -102,8 +122,19 @@ if (process.env.YTSAVE_TEST_SCHEDULER === "1") {
       return;
     }
     try {
-      await installJob(job);
-      await installJob(job);
+      // Opting in schedules an existing resumable transfer. Simulate the
+      // passage of 24h only after verifying that disable cancels the task.
+      const now = new Date();
+      await fs.utimes(cache, now, now);
+      await manageCleanup(root, "enable");
+      await fs.stat(job.worker);
+      await manageCleanup(root, "disable");
+      await assert.rejects(fs.stat(job.worker), { code: "ENOENT" });
+      await fs.stat(cache);
+      await manageCleanup(root, "enable");
+      await syncCleanupSchedule(root);
+      const expired = new Date(Date.now() - 25 * 3600_000);
+      await fs.utimes(cache, expired, expired);
       for (let i = 0; i < 120; i++) {
         await delay(1000);
         if (!(await fs.stat(job.worker).catch(() => null))) break;
@@ -112,7 +143,7 @@ if (process.env.YTSAVE_TEST_SCHEDULER === "1") {
       await assert.rejects(fs.stat(job.worker), { code: "ENOENT" });
       assert.equal(await fs.readFile(path.join(home, "finished.mp4"), "utf8"), "complete");
     } finally {
-      if (await fs.stat(job.worker).catch(() => null)) await removeJob(job).catch(() => {});
+      await manageCleanup(root, "disable");
     }
   });
 }

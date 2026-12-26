@@ -2,7 +2,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { getPackageVersion } from "../src/binaries.js";
+import { getBinDir, getPackageVersion } from "../src/binaries.js";
+import { manageCleanup } from "../src/cleanup.js";
 import {
   attachDownloadKeyControls,
   formatDuration,
@@ -34,6 +35,12 @@ ${style.bold("Usage:")}
   ytsave update                            Update managed yt-dlp and verify ffmpeg
   ytsave setup                             Install download tools in advance
   ytsave doctor                            Show binary paths and environment status
+
+${style.bold("Download cache (scheduled cleanup is off by default):")}
+  ytsave cleanup --enable                  Enable scheduled cleanup after 24h
+  ytsave cleanup --disable                 Disable scheduling and remove any existing task
+  ytsave cleanup --status                  Show the current cleanup setting
+  ytsave cleanup --now                     Remove expired partial files and metadata now
 
 ${style.bold("Options:")}
   -f, --format <format>                    Output format: mp4, mp3, m4a, webm, mkv, wav, flac, opus (default: mp4)
@@ -95,6 +102,20 @@ export function parseCliArgs(argv) {
   const rawArgs = argv.slice(2);
   if (rawArgs.length === 0) {
     result.command = "wizard";
+    return result;
+  }
+
+  if (rawArgs[0] === "cleanup") {
+    result.command = "cleanup";
+    if (rawArgs.length === 2 && ["-h", "--help"].includes(rawArgs[1])) {
+      result.help = true;
+      return result;
+    }
+    if (rawArgs.length > 2 || (rawArgs.length === 2 &&
+        !["--enable", "--disable", "--status", "--now"].includes(rawArgs[1]))) {
+      throw new Error("Usage: ytsave cleanup [--enable | --disable | --status | --now]");
+    }
+    result.cleanupAction = rawArgs[1]?.slice(2) ?? "status";
     return result;
   }
 
@@ -455,6 +476,11 @@ export async function runCli(argv = process.argv) {
 
   if (opts.help) {
     printHelp(version);
+    return 0;
+  }
+
+  if (opts.command === "cleanup") {
+    console.log(await manageCleanup(path.join(getBinDir(), "downloads"), opts.cleanupAction));
     return 0;
   }
 

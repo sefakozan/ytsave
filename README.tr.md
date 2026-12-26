@@ -78,9 +78,20 @@ Terminalde indirme devam ederken:
 
 **24 saat içinde kaldığınız yerden devam edin.** İndirmeyi iptal ederseniz veya terminali kapatırsanız aynı videoyu aynı format, kalite ve çıktı klasörüyle tekrar indirin. Aynı akış hâlâ mevcutsa ytsave kaldığı yerden devam eder. 24 saat dolduğunda indirme sıfırdan başlar.
 
-**Otomatik temizlik.** Terminalden veya Node.js API’siyle indirme başlattığınızda ytsave, kullanıcı hesabınızda geçici bir görev oluşturur. Görev önbelleği dakikada bir kontrol eder. Yarım kalan dosyaları ve bunlara ait üst verileri 24 saat sonra siler. Bunun için ytsave’i tekrar açmanız gerekmez. Devam eden ve duraklatılmış indirmeler korunur. Bekleyen indirme kalmadığında görev kendisini ve yardımcı betiğini kaldırır.
+### İndirme önbelleği
 
-Görev macOS’ta launchd, Windows’ta Görev Zamanlayıcı, Linux’ta ise systemd kullanıcı zamanlayıcısıyla çalışır. Node.js’in erişilebilir kalması gerekir. Bilgisayar kapalıysa, uykudaysa veya oturum kapatılmışsa temizlik zamanlayıcı yeniden çalışabildiğinde yapılır. Görev oluşturulamazsa ytsave uyarı verir ve süresi dolan dosyaları bir sonraki indirmede temizler. Görev oluşturulmasını istemiyorsanız indirmeden önce `YTSAVE_AUTO_CLEANUP=0` ayarını kullanın.
+**Zamanlanmış temizlik varsayılan olarak kapalıdır.** Terminalden veya Node.js API’siyle yeni bir indirme başlattığınızda ytsave süresi dolmuş yarım dosyaları ve ilgili üst verileri siler. Yeni indirme başlatmazsanız bu dosyalar `--now` komutunu çalıştırana veya zamanlanmış temizliği açana kadar diskte kalır. Devam eden, duraklatılmış ve tamamlanmış indirmeler korunur.
+
+| Komut | İşlevi |
+| --- | --- |
+| `ytsave cleanup --status` | Geçerli önbellek için kayıtlı ayarı gösterir. |
+| `ytsave cleanup --now` | Ayarı değiştirmeden en az 24 saattir işlem görmeyen yarım indirmeleri temizler. |
+| `ytsave cleanup --enable` | Tercihinizi kaydeder. Bekleyen ve gelecekteki indirmeler için temizliği zamanlar. |
+| `ytsave cleanup --disable` | Zamanlamayı kapatır, görevi ve yardımcı betiği kaldırır. Yarım dosyaları korur. |
+
+Özelliği açtığınızda geçici bir kullanıcı görevi önbelleği dakikada bir kontrol eder. Bu görev macOS’ta launchd, Windows’ta Görev Zamanlayıcı, Linux’ta systemd kullanıcı zamanlayıcısıyla çalışır. Bekleyen indirme kalmadığında görev kendini kaldırır. Tercihiniz sonraki indirmeler için saklanır. Node.js erişilebilir olmalıdır. Bilgisayar kapalıysa veya uyku modundaysa temizlik kullanıcı oturumu yeniden çalışabildiğinde yapılır. O oturumda yeni görev oluşturulmasını engellemek için `YTSAVE_AUTO_CLEANUP=0` ayarını kullanabilirsiniz.
+
+**3.4.0’dan mı geçiyorsunuz?** Önceki görevi hemen kaldırmak için `ytsave cleanup --disable` komutunu çalıştırın. Aksi hâlde özelliği kendiniz açmadığınız sürece 3.4.1 ilk indirmede eski görevi kaldırır.
 
 ---
 

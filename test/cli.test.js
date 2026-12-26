@@ -278,3 +278,25 @@ test("the 24h resume hint fits the terminal and is only shown during downloads",
   assert.doesNotMatch(writes.at(-1), /24h/);
   reporter.done();
 });
+
+test("cleanup commands persist consent between processes and reject ambiguous actions", (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ytsave-cleanup-cli-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const env = { ...process.env, HOME: home, USERPROFILE: home, LOCALAPPDATA: home,
+    YTSAVE_BIN_DIR: path.join(home, "cache") };
+  delete env.YTSAVE_AUTO_CLEANUP;
+  const run = (...args) => {
+    const res = spawnSync(process.execPath, [cliPath, "cleanup", ...args], { env, encoding: "utf8" });
+    assert.equal(res.status, 0, res.stderr);
+    return res.stdout;
+  };
+  assert.match(run(), /disabled/);
+  assert.match(run("--now"), /Removed 0/);
+  assert.match(run("--enable"), /enabled/);
+  assert.match(run("--status"), /enabled.*Waiting/);
+  assert.match(run("--disable"), /disabled/);
+  assert.match(run("--disable"), /disabled/);
+  assert.match(run("--status"), /disabled/);
+  assert.throws(() => parseCliArgs(["node", "ytsave", "cleanup", "--enable", "--now"]), /Usage/);
+  assert.throws(() => parseCliArgs(["node", "ytsave", "--enable"]), /Unknown option/);
+});
