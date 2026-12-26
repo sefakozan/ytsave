@@ -140,8 +140,3 @@ dist
 # Vite logs files
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
-
-# .NET tool build output
-/dotnet/bin/
-/dotnet/obj/
-*.nupkg
