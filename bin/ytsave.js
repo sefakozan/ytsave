@@ -378,7 +378,10 @@ async function handleDownload(opts) {
 
   const offPause = pauseController.onChange((paused) => reporter.setPaused(paused));
 
-  const signals = process.platform === "win32" ? ["SIGINT", "SIGTERM", "SIGBREAK"] : ["SIGINT", "SIGTERM"];
+  // The downloader runs in its own process group. Forward terminal hangup
+  // through the same cleanup path as Ctrl+C so it can flush resume state.
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
+  if (process.platform === "win32") signals.push("SIGBREAK");
   for (const sig of signals) {
     process.on(sig, requestCancel);
   }
@@ -424,6 +427,11 @@ async function handleDownload(opts) {
         console.log(`${style.green("Saved:")} ${res.filePath}`);
       } else {
         console.log(`${style.green("Completed:")} Saved to ${res.outputDir}`);
+      }
+      if (res.files.some((file) => file.ext === "mp4" && /^(vp0?9|av0?1)/i.test(file.videoCodec))) {
+        console.error(style.yellow(
+          "This MP4 uses VP9 or AV1. If your player shows no picture, open it in VLC."
+        ));
       }
     }
   } finally {

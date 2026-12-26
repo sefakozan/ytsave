@@ -65,6 +65,10 @@ ytsave "https://youtu.be/YE7VzlLtp-4" --subtitles en,tr --embed-metadata --embed
 
 ---
 
+## MP4 playback
+
+At the same resolution, ytsave prefers H.264 video and AAC audio for player compatibility. Some resolutions, especially 1440p and 4K, are only available in VP9 or AV1. When that happens, ytsave keeps the resolution. If QuickTime shows a running timer with no picture, try the existing file in VLC. You can also try `-q 1080p` in a different output folder for a better chance of getting H.264.
+
 ## Pause, Resume & Continue Downloads
 
 While a download is running in the terminal:
@@ -72,7 +76,7 @@ While a download is running in the terminal:
 - **`Space`** — Pause the download. Press **`Space`** again to resume immediately.
 - **`Ctrl+C`** (**`Control+C`** on macOS) — Cancel the download.
 
-**Continue a cancelled download:** Partial progress is saved automatically. Run the download again with the **same format** and `ytsave` continues from where it left off instead of starting over.
+**Resume after cancellation or a closed terminal.** Run the same command again with the same format, quality and output directory. When the same stream is available, ytsave can reuse its cached partial download.
 
 ---
 

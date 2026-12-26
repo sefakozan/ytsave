@@ -109,6 +109,8 @@ export interface DownloadedFile {
   title: string | null;
   duration: number | null;
   ext: string | null;
+  /** Video codec reported by yt-dlp, when available. */
+  videoCodec?: string;
 }
 
 export interface DownloadResult {

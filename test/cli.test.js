@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { EventEmitter } from "node:events";
+import { spawn, spawnSync } from "node:child_process";
+import { EventEmitter, once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { parseCliArgs } from "../bin/ytsave.js";
@@ -200,4 +201,50 @@ test("attachDownloadKeyControls toggles PauseController on Space and cancels on 
   assert.equal(cancelled, true);
   assert.equal(input.isRaw, false);
   assert.equal(input.paused, true);
+});
+
+test("terminal hangup stops detached yt-dlp and a new CLI process resumes the same MP4", {
+  skip: process.platform === "win32",
+  timeout: 15000,
+}, async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ytsave-hangup-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const mock = path.join(root, "yt-dlp.mjs");
+  fs.writeFileSync(mock, `
+    import fs from "node:fs";
+    import path from "node:path";
+    const dir = process.argv[process.argv.lastIndexOf("-P") + 1].slice(5);
+    fs.mkdirSync(dir, { recursive: true });
+    const part = path.join(dir, "clip.f137.mp4.part");
+    if (!fs.existsSync(part)) {
+      process.on("SIGINT", () => {
+        fs.appendFileSync(part, "-flushed");
+        process.exit(130);
+      });
+      fs.writeFileSync(part, "start");
+      setTimeout(() => process.exit(1), 8000);
+      process.kill(process.ppid, "SIGHUP");
+    } else {
+      fs.appendFileSync(part, "-end");
+      fs.renameSync(part, "clip.mp4");
+      console.log("__YTSAVE_FILE__clip.mp4\\t12345678901\\tclip\\t3\\tmp4\\tvp09.00.50.08");
+    }
+  `);
+  const args = [cliPath, "https://youtu.be/12345678901", "-q", "1080p"];
+  const options = {
+    cwd: root,
+    env: {
+      ...process.env,
+      YTSAVE_BIN_DIR: path.join(root, "cache"),
+      YTSAVE_YTDLP_PATH: mock,
+      YTSAVE_FFMPEG_PATH: process.execPath,
+    },
+  };
+  const child = spawn(process.execPath, args, options);
+  assert.deepEqual(await once(child, "close"), [130, null]);
+  assert.equal(fs.existsSync(path.join(root, "clip.mp4")), false);
+  const resumed = spawnSync(process.execPath, args, { ...options, encoding: "utf8" });
+  assert.equal(resumed.status, 0, resumed.stderr);
+  assert.equal(fs.readFileSync(path.join(root, "clip.mp4"), "utf8"), "start-flushed-end");
+  assert.match(resumed.stderr, /VP9.*VLC/);
 });

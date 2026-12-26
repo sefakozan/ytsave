@@ -302,3 +302,18 @@ printf '__YTSAVE_FILE__%s\\t%s\\tMock\\t95\\t%s\\n' "$file" "${id}" "$ext"
     assert.deepEqual(requests, []);
   }
 );
+
+test("direct MP4 chooses AVC/AAC at equal resolution or defers to yt-dlp", () => {
+  for (const codec of ["vp09.00.50.08", "av01.0.08M.08", "avc1.640028, opus"]) {
+    const unsupported = {
+      ...video,
+      fps: 60,
+      mimeType: `video/mp4; codecs="${codec}"`,
+    };
+    assert.equal(selectDirectStream({ formats: [unsupported] }, "mp4", "best"), null);
+    const data = { formats: [unsupported, video] };
+    assert.equal(selectDirectStream(data, "mp4", "best"), video);
+    unsupported.height = 1080;
+    assert.equal(selectDirectStream(data, "mp4", "best"), null);
+  }
+});

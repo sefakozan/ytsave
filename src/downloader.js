@@ -111,47 +111,41 @@ export function buildFormatArgs(format, quality = "best") {
     return ["-f", "bestaudio/best", "-x", "--audio-format", fmt, "--audio-quality", audioQuality];
   }
 
-  if (qual === "worst") {
+  const maxHeight = QUALITY_HEIGHT_MAP[qual] || null;
+  const heightFilter = maxHeight ? `[height<=${maxHeight}]` : "";
+
+  if (fmt === "mp4") {
+    // MP4 can contain VP9 or AV1. Prefer AVC at equal resolution, even
+    // when yt-dlp would otherwise rank a higher frame rate first.
+    if (qual === "worst") {
+      return [
+        "-f",
+        "worstvideo[ext=mp4][vcodec^=avc]+worstaudio[ext=m4a]/worstvideo[ext=mp4]+worstaudio[ext=m4a]/worst[ext=mp4]/worst",
+        "--merge-output-format",
+        "mp4",
+      ];
+    }
+    const video = `bestvideo${heightFilter}`;
+    const combined = `best${heightFilter}`;
+    const selectors = [
+      `${video}+bestaudio`,
+      `${combined}[ext=mp4]`,
+      combined,
+    ];
+    if (maxHeight) selectors.push("best");
     return [
-      "-f",
-      fmt === "mp4"
-        ? "worstvideo[ext=mp4]+worstaudio[ext=m4a]/worst[ext=mp4]/worst"
-        : "worstvideo+worstaudio/worst",
-      "--merge-output-format",
-      fmt,
+      "-f", selectors.join("/"),
+      "--format-sort-force",
+      "--format-sort", "res,vcodec:h264,lang,acodec:aac",
+      "--merge-output-format", "mp4",
     ];
   }
 
-  const maxHeight = QUALITY_HEIGHT_MAP[qual] || null;
-
-  if (fmt === "mp4") {
-    if (maxHeight && maxHeight >= 1440) {
-      // YouTube typically serves 1440p and 2160p in VP9/AV1 streams; allow remuxing into MP4 container.
-      return [
-        "-f",
-        `bestvideo[height<=${maxHeight}]+bestaudio/best[height<=${maxHeight}]/best`,
-        "--merge-output-format",
-        "mp4",
-      ];
-    }
-    if (maxHeight) {
-      return [
-        "-f",
-        `bestvideo[height<=${maxHeight}][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=${maxHeight}]+bestaudio/best[height<=${maxHeight}][ext=mp4]/best[height<=${maxHeight}]/best`,
-        "--merge-output-format",
-        "mp4",
-      ];
-    }
-    return [
-      "-f",
-      "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best",
-      "--merge-output-format",
-      "mp4",
-    ];
+  if (qual === "worst") {
+    return ["-f", "worstvideo+worstaudio/worst", "--merge-output-format", fmt];
   }
 
   // webm / mkv
-  const heightFilter = maxHeight ? `[height<=${maxHeight}]` : "";
   return [
     "-f",
     `bestvideo${heightFilter}+bestaudio/best${heightFilter}/best`,
@@ -241,7 +235,7 @@ export function parsePrintedFileLine(line) {
   else if (line.startsWith(DONE_PREFIX)) prefix = DONE_PREFIX;
   if (!prefix) return null;
 
-  const [filePath = "", id = "", title = "", durationRaw = "", ext = ""] = line
+  const [filePath = "", id = "", title = "", durationRaw = "", ext = "", videoCodec = ""] = line
     .slice(prefix.length)
     .split("\t");
 
@@ -253,6 +247,7 @@ export function parsePrintedFileLine(line) {
     title: title && title !== "NA" ? title.trim() : null,
     duration: Number.isFinite(dur) ? dur : null,
     ext: ext && ext !== "NA" ? ext.trim() : null,
+    ...(videoCodec && videoCodec !== "none" && videoCodec !== "NA" ? { videoCodec } : {}),
   };
 }
 
@@ -378,9 +373,9 @@ export function buildYtDlpArgs(normalizedUrl, config) {
       "--progress-template",
       `postprocess:${POSTPROCESS_PREFIX}%(progress.status)s|%(progress.postprocessor)s|%(info.title)s`,
       "--print",
-      `after_move:${FILE_PREFIX}%(filepath,_filename|)s\t%(id|)s\t%(title|)s\t%(duration|)s\t%(ext|)s`,
+      `after_move:${FILE_PREFIX}%(filepath,_filename|)s\t%(id|)s\t%(title|)s\t%(duration|)s\t%(ext|)s\t%(vcodec|)s`,
       "--print",
-      `after_video:${DONE_PREFIX}%(filepath,_filename|)s\t%(id|)s\t%(title|)s\t%(duration|)s\t%(ext|)s`
+      `after_video:${DONE_PREFIX}%(filepath,_filename|)s\t%(id|)s\t%(title|)s\t%(duration|)s\t%(ext|)s\t%(vcodec|)s`
     );
   }
 
@@ -552,7 +547,7 @@ export async function executeYtDlp(ytDlpPath, args, options = {}) {
   const usePosixSuspend =
     supportsPosixSuspend() && options.suspendStrategy !== "respawn" && !rawOutput;
 
-  /** @type {Map<string, {filePath: string, id: string | null, title: string | null, duration: number | null, ext: string | null}>} */
+  /** @type {Map<string, {filePath: string, id: string | null, title: string | null, duration: number | null, ext: string | null, videoCodec?: string}>} */
   const filesMap = new Map();
   const errorLines = [];
   let aborted = Boolean(options.signal?.aborted);
@@ -582,6 +577,7 @@ export async function executeYtDlp(ytDlpPath, args, options = {}) {
         title: fileEntry.title || prev?.title || null,
         duration: fileEntry.duration ?? prev?.duration ?? null,
         ext: fileEntry.ext || prev?.ext || null,
+        videoCodec: fileEntry.videoCodec || prev?.videoCodec,
       });
       return;
     }

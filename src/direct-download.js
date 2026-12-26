@@ -109,7 +109,8 @@ export function selectDirectStream(data, format, quality, maxHeight) {
         (format !== "mp4" ||
           (progressive.includes(stream) &&
             stream.audioQuality &&
-            (stream.fps ?? 0) >= (best.fps ?? 0) &&
+            /\bavc[13]\b/i.test(stream.mimeType) &&
+            /\bmp4a\b/i.test(stream.mimeType) &&
             supportsContainer(best))) &&
         mediaUrl(stream)
     ) ?? null

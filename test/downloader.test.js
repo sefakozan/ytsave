@@ -446,3 +446,15 @@ process.stdout.write("__YTSAVE_FILE__" + outFile + "\\tid1\\tPausable\\t30\\tmp4
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test("MP4 prefers AVC ahead of frame rate while keeping resolution first", () => {
+  for (const quality of ["best", "720p", "1080p", "1440p", "4k"]) {
+    const args = buildFormatArgs("mp4", quality);
+    assert.ok(args.includes("--format-sort-force"));
+    assert.equal(args[args.indexOf("--format-sort") + 1], "res,vcodec:h264,lang,acodec:aac");
+    assert.equal(args[args.indexOf("--merge-output-format") + 1], "mp4");
+  }
+  for (const format of ["webm", "mkv", "mp3", "m4a"]) {
+    assert.ok(!buildFormatArgs(format).includes("--format-sort"));
+  }
+});

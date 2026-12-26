@@ -65,6 +65,10 @@ ytsave "https://youtu.be/YE7VzlLtp-4" --subtitles tr,en --embed-metadata --embed
 
 ---
 
+## MP4 oynatma
+
+ytsave aynı çözünürlükte H.264 görüntüyü ve AAC sesi tercih eder. Özellikle 1440p ve 4K çözünürlüklerde kaynak yalnızca VP9 veya AV1 sunabilir. Bu durumda ytsave çözünürlüğü korur. QuickTime'da süre ilerlediği hâlde görüntü yoksa mevcut dosyayı VLC ile açmayı deneyin. H.264 için farklı bir çıktı klasöründe `-q 1080p` seçeneğini de deneyebilirsiniz.
+
 ## Duraklatma, Başlatma ve Kaldığı Yerden Devam Etme
 
 Terminalde indirme devam ederken:
@@ -72,7 +76,7 @@ Terminalde indirme devam ederken:
 - **`Space`** — İndirmeyi duraklatır. Tekrar **`Space`** tuşuna bastığınızda kaldığı yerden devam eder.
 - **`Ctrl+C`** (macOS'te **`Control+C`**) — İndirmeyi iptal eder.
 
-**İptal edilen indirmeyi sürdürme:** İndirilen kısım otomatik olarak kaydedilir. Aynı içeriği **aynı formatla** tekrar indirdiğinizde baştan başlamaz, kaldığı yerden kalan kısmı tamamlar.
+**İptalden veya terminali kapattıktan sonra devam etmek için** aynı komutu aynı format, kalite ve çıktı klasörüyle tekrar çalıştırın. Aynı akış hâlâ sunuluyorsa ytsave önbelleğe kaydettiği kısmı kullanarak indirmeyi sürdürebilir.
 
 ---
 
