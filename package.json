@@ -1,6 +1,6 @@
 {
   "name": "ytsave",
-  "version": "3.2.8",
+  "version": "3.2.9",
   "description": "YouTube video and playlist downloader with an interactive CLI and Node.js API. Save MP4 video or extract MP3 and M4A audio.",
   "keywords": [
     "youtube",
@@ -34,8 +34,9 @@
     "ytsave": "bin/ytsave.js"
   },
   "files": [
-    "bin",
-    "src",
+    "bin/ytsave.js",
+    "src/*.js",
+    "src/index.d.ts",
     "LICENSE",
     "README.md",
     "README.tr.md"
