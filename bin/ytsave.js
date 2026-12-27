@@ -424,8 +424,12 @@ async function handleDownload(opts) {
       quiet: opts.quiet,
       signal: abortController.signal,
       pauseController,
-      onSetupProgress: (evt) => reporter.onSetupProgress(evt),
-      onProgress: (evt) => reporter.onDownloadProgress(evt),
+      onSetupProgress: (evt) => {
+        if (!cancelRequested) reporter.onSetupProgress(evt);
+      },
+      onProgress: (evt) => {
+        if (!cancelRequested) reporter.onDownloadProgress(evt);
+      },
     };
 
     let res;

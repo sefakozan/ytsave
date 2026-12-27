@@ -108,7 +108,12 @@ export class ProgressReporter {
     this.showPauseHint = Boolean(options.showPauseHint ?? options.showCancelHint);
     this.cancelHint = this.showCancelHint ? `${cancelKey} to cancel` : "";
     this.paused = false;
-    this.activeLines = 0;
+    this.titleLine = "";
+    this.useScreen = this.showCancelHint || this.showPauseHint;
+    this.transient = null;
+    this.onResize = () => {
+      if (this.transient) this.updateTransient(this.transient);
+    };
     this.lastItem = null;
     this.lastPhase = null;
     this.lastDraw = -Infinity;
@@ -125,6 +130,7 @@ export class ProgressReporter {
    */
   getHintLines(cols) {
     const hints = [];
+    const available = Math.max(0, (this.stream.rows || Infinity) - 2);
     if (this.showPauseHint) {
       const pauseHint = this.paused ? "Space to resume" : "Space to pause/resume";
       if (pauseHint.length <= cols) hints.push(pauseHint);
@@ -132,6 +138,7 @@ export class ProgressReporter {
     if (this.cancelHint && this.cancelHint.length <= cols) {
       hints.push(this.cancelHint);
       if (this.lastProgressEvent?.phase === "downloading") {
+        const controls = hints.length;
         const action = "If you cancel or close the terminal,";
         const resume = "resume within 24h with the same settings.";
         if (action.length + 1 + resume.length <= cols) {
@@ -141,17 +148,17 @@ export class ProgressReporter {
         } else if (action.length <= cols) {
           hints.push(action, "use the same settings", "to resume within 24h.");
         }
+        if (hints.length > available) hints.length = controls;
       }
     }
-    return hints;
+    return hints.slice(0, available);
   }
 
   clearLine() {
-    if (!this.isTTY || !this.activeLines) return;
-    const extraRows = this.activeLines - 1;
-    const clearUp = extraRows > 0 ? "\x1b[1A\r\x1b[2K".repeat(extraRows) : "";
-    this.stream.write(`\r\x1b[2K${clearUp}`);
-    this.activeLines = 0;
+    if (this.transient === null) return;
+    this.stream.off?.("resize", this.onResize);
+    this.transient = null;
+    this.stream.write(this.useScreen ? "\x1b[?1049l" : "\r\x1b[2K");
   }
 
   writeLine(text) {
@@ -160,21 +167,27 @@ export class ProgressReporter {
     this.stream.write(`${text}\n`);
   }
 
-  updateTransient(text) {
+  updateTransient(content) {
     if (this.quiet || !this.isTTY) return;
+    const first = this.transient === null;
+    if (first) this.stream.on?.("resize", this.onResize);
+    this.transient = content;
+    const text = typeof content === "function" ? content() : content;
     const cols = Math.max(1, (this.stream.columns || 80) - 1);
     const plain = stripVTControlCharacters(text);
     const output = plain.length > cols ? truncateText(plain, cols) : text;
+    if (!this.useScreen) {
+      this.stream.write(`\r\x1b[2K${output}`);
+      return;
+    }
+
+    // A terminal may reflow old lines into scrollback on resize. Draw the
+    // interactive panel in its own buffer so no previous row count is needed.
+    const enter = first ? "\x1b[?1049h" : "";
+    const rows = this.titleLine ? [this.titleLine, output] : [output];
     const hints = this.getHintLines(cols);
-    const prevExtra = this.activeLines > 0 ? this.activeLines - 1 : 0;
-    const clearPrev =
-      prevExtra > 0 ? `\r\x1b[2K${"\x1b[1A\r\x1b[2K".repeat(prevExtra)}` : "\r\x1b[2K";
-    const nextHint =
-      hints.length > 0
-        ? `\n\r\x1b[2K${hints.map((line) => `\n\r\x1b[2K${style.dim(line)}`).join("")}`
-        : "";
-    this.stream.write(`${clearPrev}${output}${nextHint}`);
-    this.activeLines = hints.length > 0 ? 2 + hints.length : 1;
+    if (hints.length) rows.push("", ...hints.map(style.dim));
+    this.stream.write(enter + "\x1b[H\x1b[J" + rows.join("\r\n"));
   }
 
   /**
@@ -189,7 +202,7 @@ export class ProgressReporter {
 
     if (this.lastProgressEvent) {
       this.lastDraw = performance.now();
-      this.updateTransient(this.formatDownloadLine(this.lastProgressEvent));
+      this.updateTransient(() => this.formatDownloadLine(this.lastProgressEvent));
     } else if (this.paused) {
       this.updateTransient(style.yellow("Paused"));
     } else {
@@ -316,7 +329,8 @@ export class ProgressReporter {
       const prefix = position
         ? `[${position}${evt.playlistCount ? `/${evt.playlistCount}` : ""}] `
         : "";
-      this.writeLine(`${style.dim(prefix)}${style.bold(title)}`);
+      this.titleLine = `${style.dim(prefix)}${style.bold(title)}`;
+      if (!this.isTTY || !this.useScreen) this.writeLine(this.titleLine);
     }
 
     this.lastProgressEvent = evt;
@@ -327,7 +341,7 @@ export class ProgressReporter {
     this.lastPhase = evt.phase;
     this.lastDraw = now;
 
-    this.updateTransient(this.formatDownloadLine(evt));
+    this.updateTransient(() => this.formatDownloadLine(evt));
   }
 
   done() {

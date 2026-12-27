@@ -743,6 +743,14 @@ export async function executeYtDlp(ytDlpPath, args, options = {}) {
     });
 
     if (aborted || options.signal?.aborted) {
+      // A late stop (especially taskkill on Windows) can lose the race to
+      // yt-dlp. Only trust a successful single download with a real output.
+      if (attemptResult.code === 0 && !options.playlist && filesMap.size === 1) {
+        const [file] = filesMap.values();
+        const target = path.resolve(options.cwd || process.cwd(), file.filePath);
+        const stat = await fsp.stat(target).catch(() => null);
+        if (stat?.isFile() && stat.size > 0) return { files: [file] };
+      }
       throw createAbortError();
     }
 

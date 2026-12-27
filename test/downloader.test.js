@@ -274,6 +274,7 @@ const partFile = path.join(tempDir, "Resumable." + ext + ".part");
 let currentBytes = fs.existsSync(partFile) ? fs.statSync(partFile).size : 0;
 fs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ startBytes: currentBytes, ext }) + "\\n");
 
+const firstRun = currentBytes === 0;
 const totalBytes = 1000;
 const step = 200;
 
@@ -284,7 +285,11 @@ while (currentBytes < totalBytes) {
   currentBytes += step;
   const pct = ((currentBytes / totalBytes) * 100).toFixed(1);
   process.stdout.write("__YTSAVE_PROGRESS__ " + pct + "%|" + currentBytes + "|" + totalBytes + "|NA|1000|1|Resumable|NA|NA\\n");
-  await new Promise((r) => setTimeout(r, 35));
+  // Hold the first transfer at the cancellation point until the OS stops it.
+  if (firstRun && currentBytes === 400) {
+    await new Promise((resolve) => setTimeout(resolve, 10000));
+    process.exit(1);
+  }
 }
 
 const finalFile = path.join(outDir, "Resumable." + ext);
@@ -336,12 +341,41 @@ process.stdout.write("__YTSAVE_FILE__" + finalFile + "\\tvid99999999\\tResumable
       .map((line) => JSON.parse(line));
     assert.equal(invocations.length, 2);
     assert.equal(invocations[0].startBytes, 0);
-    assert.ok(
-      invocations[1].startBytes >= 400,
-      `Expected second run to resume from >= 400 bytes, got ${invocations[1].startBytes}`
-    );
+    assert.equal(invocations[1].startBytes, 400);
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("late cancellation only preserves a confirmed successful single download", async (t) => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "ytsave-late-stop-"));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const script = path.join(cwd, "finish.mjs");
+  // A final unterminated progress line is delivered from the close handler.
+  // This models cancellation after the child exits, without relying on timers.
+  fs.writeFileSync(script, `
+    import fs from "node:fs";
+    const mode = process.argv[2];
+    if (mode !== "missing") fs.writeFileSync(mode + ".mp3", mode === "empty" ? "" : "done");
+    if (mode !== "unreported") console.log("__YTSAVE_FILE__" + mode + ".mp3");
+    process.stdout.write("__YTSAVE_PROGRESS__ 100%|1000|1000|NA|1000|0|Song|NA|NA");
+    if (mode === "failure") process.exitCode = 1;
+  `);
+  for (const mode of ["success", "missing", "empty", "failure", "playlist", "unreported"]) {
+    const controller = new AbortController();
+    const run = executeYtDlp(script, [mode], {
+      cwd,
+      playlist: mode === "playlist",
+      signal: controller.signal,
+      onProgress: () => controller.abort(),
+    });
+    if (mode === "success") {
+      const { files } = await run;
+      assert.equal(files[0].filePath, "success.mp3");
+    } else {
+      await assert.rejects(run, { name: "AbortError" }, mode);
+    }
+    assert.equal(controller.signal.aborted, true, mode);
   }
 });
 

@@ -125,7 +125,7 @@ test("TTY progress displays Space pause/resume hint above cancel hint and update
   assert.ok(
     output.some((line) =>
       line.includes(
-        `\n\r\x1b[2K\n\r\x1b[2KSpace to pause/resume\n\r\x1b[2K${cancelKey} to cancel`
+        `\r\n\r\nSpace to pause/resume\r\n${cancelKey} to cancel`
       )
     )
   );
@@ -136,7 +136,7 @@ test("TTY progress displays Space pause/resume hint above cancel hint and update
   assert.match(output.join(""), /Paused/);
   assert.ok(
     output.some((line) =>
-      line.includes(`\n\r\x1b[2K\n\r\x1b[2KSpace to resume\n\r\x1b[2K${cancelKey} to cancel`)
+      line.includes(`\r\n\r\nSpace to resume\r\n${cancelKey} to cancel`)
     )
   );
 
@@ -147,7 +147,7 @@ test("TTY progress displays Space pause/resume hint above cancel hint and update
   assert.match(output.join(""), /Preparing output/);
 
   reporter.done();
-  assert.equal(output.at(-1), "\r\x1b[2K\x1b[1A\r\x1b[2K\x1b[1A\r\x1b[2K\x1b[1A\r\x1b[2K");
+  assert.equal(output.at(-1), "\x1b[?1049l");
 
   // Narrow width hides hints cleanly without wrapping
   output.length = 0;
@@ -156,7 +156,44 @@ test("TTY progress displays Space pause/resume hint above cancel hint and update
   assert.ok(output.some((line) => line.includes("51%")));
   assert.ok(output.every((line) => !line.includes("to cancel") && !line.includes("Space to")));
   reporter.done();
-  assert.equal(output.at(-1), "\r\x1b[2K");
+  assert.equal(output.at(-1), "\x1b[?1049l");
+});
+
+test("resizing an interactive terminal replaces the panel and restores the shell once", (t) => {
+  const previous = process.env.TERM;
+  process.env.TERM = "xterm";
+  t.after(() => {
+    if (previous === undefined) delete process.env.TERM;
+    else process.env.TERM = previous;
+  });
+  const writes = [];
+  const stream = Object.assign(new EventEmitter(), {
+    isTTY: true, columns: 110, rows: 12, write: (text) => writes.push(text),
+  });
+  const reporter = new ProgressReporter({ stream, showCancelHint: true });
+  const title = "🔥 Cozy Fireplace ".repeat(6).trim();
+  reporter.onDownloadProgress({ phase: "downloading", title, percent: 91 });
+  assert.ok(writes[0].startsWith("\x1b[?1049h"));
+  for (const paused of [false, true]) {
+    reporter.setPaused(paused);
+    for (const [columns, rows] of [[74, 11], [180, 44], [39, 4], [90, 12]]) {
+      Object.assign(stream, { columns, rows });
+      const before = writes.length;
+      stream.emit("resize");
+      assert.equal(writes.length, before + 1);
+      const frame = writes.at(-1);
+      assert.ok(frame.startsWith("\x1b[H\x1b[J"));
+      assert.ok(frame.includes(title));
+      assert.equal(frame.match(/91%/g)?.length, 1);
+      assert.equal(frame.includes("24h"), rows > 4);
+      assert.equal(frame.includes("Paused"), paused);
+    }
+  }
+  reporter.done();
+  reporter.done();
+  assert.equal(stream.listenerCount("resize"), 0);
+  assert.equal(writes.filter(line => line.includes("\x1b[?1049l")).length, 1);
+  assert.equal(writes.at(-1), "\x1b[?1049l");
 });
 
 test("attachDownloadKeyControls toggles PauseController on Space and cancels on Ctrl+C", () => {
