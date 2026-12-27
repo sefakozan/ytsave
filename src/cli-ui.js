@@ -108,8 +108,7 @@ export class ProgressReporter {
     this.showPauseHint = Boolean(options.showPauseHint ?? options.showCancelHint);
     this.cancelHint = this.showCancelHint ? `${cancelKey} to cancel` : "";
     this.paused = false;
-    this.titleLine = "";
-    this.useScreen = this.showCancelHint || this.showPauseHint;
+    this.lineWidths = [];
     this.transient = null;
     this.onResize = () => {
       if (this.transient) this.updateTransient(this.transient);
@@ -130,7 +129,7 @@ export class ProgressReporter {
    */
   getHintLines(cols) {
     const hints = [];
-    const available = Math.max(0, (this.stream.rows || Infinity) - 2);
+    const available = Math.max(0, (this.stream.rows || Infinity) - 3);
     if (this.showPauseHint) {
       const pauseHint = this.paused ? "Space to resume" : "Space to pause/resume";
       if (pauseHint.length <= cols) hints.push(pauseHint);
@@ -138,27 +137,39 @@ export class ProgressReporter {
     if (this.cancelHint && this.cancelHint.length <= cols) {
       hints.push(this.cancelHint);
       if (this.lastProgressEvent?.phase === "downloading") {
-        const controls = hints.length;
-        const action = "If you cancel or close the terminal,";
-        const resume = "resume within 24h with the same settings.";
-        if (action.length + 1 + resume.length <= cols) {
-          hints.push(`${action} ${resume}`);
-        } else if (resume.length <= cols) {
-          hints.push(action, resume);
-        } else if (action.length <= cols) {
-          hints.push(action, "use the same settings", "to resume within 24h.");
+        const message = "If you cancel or close the terminal, resume within 24h with the same settings.";
+        if (cols >= 35) {
+          const lines = [""];
+          for (const word of message.split(" ")) {
+            const last = lines.length - 1;
+            if (lines[last].length + 1 + word.length > cols) lines.push(word);
+            else lines[last] += (lines[last] ? " " : "") + word;
+          }
+          if (hints.length + lines.length <= available) hints.push(...lines);
         }
-        if (hints.length > available) hints.length = controls;
       }
     }
     return hints.slice(0, available);
+  }
+
+  progressOffset() {
+    // Leave the cursor on an empty line. Some terminals reflow the cursor
+    // line and others leave it untouched. Only count the rows above it.
+    const cols = Math.max(1, this.stream.columns || 80);
+    return this.lineWidths.reduce((sum, width) => sum + Math.max(1, Math.ceil(width / cols)), 0);
+  }
+
+  eraseProgress(up) {
+    return up ? `\r\x1b[${up}A\x1b[J` : "\r\x1b[J";
   }
 
   clearLine() {
     if (this.transient === null) return;
     this.stream.off?.("resize", this.onResize);
     this.transient = null;
-    this.stream.write(this.useScreen ? "\x1b[?1049l" : "\r\x1b[2K");
+    const up = this.progressOffset();
+    this.lineWidths = [];
+    this.stream.write(up >= (this.stream.rows || Infinity) ? "\r\n" : this.eraseProgress(up));
   }
 
   writeLine(text) {
@@ -176,18 +187,29 @@ export class ProgressReporter {
     const cols = Math.max(1, (this.stream.columns || 80) - 1);
     const plain = stripVTControlCharacters(text);
     const output = plain.length > cols ? truncateText(plain, cols) : text;
-    if (!this.useScreen) {
-      this.stream.write(`\r\x1b[2K${output}`);
-      return;
-    }
-
-    // A terminal may reflow old lines into scrollback on resize. Draw the
-    // interactive panel in its own buffer so no previous row count is needed.
-    const enter = first ? "\x1b[?1049h" : "";
-    const rows = this.titleLine ? [this.titleLine, output] : [output];
     const hints = this.getHintLines(cols);
-    if (hints.length) rows.push("", ...hints.map(style.dim));
-    this.stream.write(enter + "\x1b[H\x1b[J" + rows.join("\r\n"));
+    const up = this.progressOffset();
+    // Rows already in scrollback cannot be overwritten. Keep the latest state
+    // and redraw once the terminal can address the whole previous frame again.
+    if (up >= (this.stream.rows || Infinity)) return;
+    // Let the terminal soft-wrap continuation lines. Hard breaks added
+    // during a shrink would survive a later expansion and shift the bar.
+    const width = cols + 1;
+    const previous = this.lineWidths[0] || 0;
+    const padding = previous > width ? previous - Math.min(plain.length, cols) : 0;
+    const rows = [output + " ".repeat(padding)];
+    if (hints.length) {
+      rows.push("");
+      const controls = Number(this.showPauseHint) + Number(this.showCancelHint);
+      rows.push(...hints.slice(0, controls).map(style.dim));
+      const note = hints.slice(controls);
+      if (note.length) {
+        rows.push(style.dim(note.map((line, i) => i === note.length - 1 ? line : line.padEnd(width)).join("")));
+      }
+    }
+    const clear = first ? "" : this.eraseProgress(up);
+    this.lineWidths = rows.map(line => stripVTControlCharacters(line).length);
+    this.stream.write(clear + rows.join("\r\n") + "\r\n");
   }
 
   /**
@@ -329,8 +351,7 @@ export class ProgressReporter {
       const prefix = position
         ? `[${position}${evt.playlistCount ? `/${evt.playlistCount}` : ""}] `
         : "";
-      this.titleLine = `${style.dim(prefix)}${style.bold(title)}`;
-      if (!this.isTTY || !this.useScreen) this.writeLine(this.titleLine);
+      this.writeLine(`${style.dim(prefix)}${style.bold(title)}`);
     }
 
     this.lastProgressEvent = evt;

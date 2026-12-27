@@ -26,4 +26,8 @@ jobs:
         run: |
           node -e 'const [a,b,c]=process.argv[1].split(".").map(Number);process.exit(a>11||(a===11&&(b>5||(b===5&&c>=1)))?0:1)' "$(npm -v)" || npm install -g npm@latest
       - name: Publish the npm package
-        run: npm publish --provenance --access public
+        run: |
+          # npm may pick README.tr.md over README.md. Keep the translation
+          # linked on GitHub and provide a single README in the publish job.
+          mv README.tr.md "$RUNNER_TEMP/README.tr.md"
+          npm publish --provenance --access public

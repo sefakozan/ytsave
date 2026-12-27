@@ -147,7 +147,7 @@ test("TTY progress displays Space pause/resume hint above cancel hint and update
   assert.match(output.join(""), /Preparing output/);
 
   reporter.done();
-  assert.equal(output.at(-1), "\x1b[?1049l");
+  assert.equal(output.at(-1), "\r\x1b[4A\x1b[J");
 
   // Narrow width hides hints cleanly without wrapping
   output.length = 0;
@@ -156,10 +156,10 @@ test("TTY progress displays Space pause/resume hint above cancel hint and update
   assert.ok(output.some((line) => line.includes("51%")));
   assert.ok(output.every((line) => !line.includes("to cancel") && !line.includes("Space to")));
   reporter.done();
-  assert.equal(output.at(-1), "\x1b[?1049l");
+  assert.equal(output.at(-1), "\r\x1b[1A\x1b[J");
 });
 
-test("resizing an interactive terminal replaces the panel and restores the shell once", (t) => {
+test("resizing keeps the original command and title above one inline progress bar", (t) => {
   const previous = process.env.TERM;
   process.env.TERM = "xterm";
   t.after(() => {
@@ -173,27 +173,59 @@ test("resizing an interactive terminal replaces the panel and restores the shell
   const reporter = new ProgressReporter({ stream, showCancelHint: true });
   const title = "🔥 Cozy Fireplace ".repeat(6).trim();
   reporter.onDownloadProgress({ phase: "downloading", title, percent: 91 });
-  assert.ok(writes[0].startsWith("\x1b[?1049h"));
+  assert.ok(writes[0].includes(title));
+  assert.ok(writes[1].includes("91%"));
   for (const paused of [false, true]) {
     reporter.setPaused(paused);
     for (const [columns, rows] of [[74, 11], [180, 44], [39, 4], [90, 12]]) {
       Object.assign(stream, { columns, rows });
       const before = writes.length;
       stream.emit("resize");
+      if (rows === 4) {
+        // The bar is outside the visible area. Do not print another one.
+        assert.equal(writes.length, before);
+        continue;
+      }
       assert.equal(writes.length, before + 1);
       const frame = writes.at(-1);
-      assert.ok(frame.startsWith("\x1b[H\x1b[J"));
-      assert.ok(frame.includes(title));
+      assert.match(frame, /^\r\x1b\[\d+A\x1b\[J/);
+      assert.ok(!frame.includes(title));
       assert.equal(frame.match(/91%/g)?.length, 1);
-      assert.equal(frame.includes("24h"), rows > 4);
+      assert.ok(frame.includes("24h"));
       assert.equal(frame.includes("Paused"), paused);
     }
   }
   reporter.done();
   reporter.done();
   assert.equal(stream.listenerCount("resize"), 0);
-  assert.equal(writes.filter(line => line.includes("\x1b[?1049l")).length, 1);
-  assert.equal(writes.at(-1), "\x1b[?1049l");
+  assert.doesNotMatch(writes.join(""), /\x1b\[(?:\?1049|H|2J)/);
+  assert.equal(writes.at(-1), "\r\x1b[5A\x1b[J");
+});
+
+test("inline redraw accounts for wrapped progress rows without erasing the title", () => {
+  const stream = Object.assign(new EventEmitter(), { isTTY: true, columns: 100, rows: 12 });
+  const writes = [];
+  stream.write = text => writes.push(text);
+  const reporter = new ProgressReporter({ stream, showCancelHint: true });
+  reporter.isTTY = true;
+  reporter.onDownloadProgress({
+    phase: "downloading", title: "Example", percent: 88,
+    downloadedBytes: 25000000000, totalBytes: 28000000000, speedBytesPerSec: 2400000, etaSeconds: 1600,
+  });
+  stream.columns = 50;
+  stream.emit("resize");
+  // Two rows of progress, one blank, two controls and a two-row resume message.
+  assert.ok(writes.at(-1).startsWith("\r\x1b[7A\x1b[J"));
+  stream.rows = 3;
+  stream.emit("resize");
+  const count = writes.length;
+  reporter.onDownloadProgress({ phase: "processing", title: "Example" });
+  assert.equal(writes.length, count);
+  stream.rows = 12;
+  stream.emit("resize");
+  assert.match(writes.at(-1), /Preparing output/);
+  reporter.done();
+  assert.equal(writes.filter(line => line.includes("Example")).length, 1);
 });
 
 test("attachDownloadKeyControls toggles PauseController on Space and cancels on Ctrl+C", () => {
